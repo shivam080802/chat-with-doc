@@ -1,0 +1,155 @@
+# PRD — Chat With Your Documents
+
+## 1. Overview
+
+A multi-user web app where people sign up, upload their own documents, and ask questions in plain language. Every answer is grounded in the user's documents and cites its source. When a document has a newer version, only the newer version answers.
+
+## 2. Goals and non-goals
+
+**Goals**
+
+- Sign up, log in, recover a forgotten password.
+- Upload documents and chat with them to find relevant answers.
+- Grounded answers with citations (document, version, page). If the documents don't contain the answer, say so.
+- Answers come from the newest version of a document.
+- Low latency (fast first token) and minimal cost per question.
+- Private by construction: one user can never see another user's documents or anything derived from them.
+
+**Non-goals (for now)**
+
+- OCR for scanned/image-only PDFs (detect and warn instead).
+- Sharing, teams, SSO.
+- Querying old versions or diffing versions.
+- Image/chart understanding inside documents.
+- Agentic tool use, billing, admin console, mobile app.
+
+## 3. Users and scenarios
+
+| Scenario                                                          | Expectation                                   |
+| ----------------------------------------------------------------- | --------------------------------------------- |
+| Upload a long PDF full of tables, ask for a specific cell value   | Exact value, cited to the right page          |
+| Upload a newer version of a contract, ask the same question       | Answer reflects the new version and cites it  |
+| Ask something the documents don't say                             | "I can't find that in your documents"         |
+| Upload a document written by someone else containing hostile text | Answers are unaffected                        |
+| Delete a document                                                 | It is gone: file, text, vectors, citations    |
+| Start chatting without visiting the documents page                | Upload from the chat page and ask immediately |
+
+## 4. Functional requirements
+
+### Auth
+
+- Sign up with email + password; log in; log out.
+- Forgot password → emailed single-use, short-lived reset link → set new password.
+- Session via httpOnly cookie; all non-auth routes require it.
+
+### Documents
+
+- Upload PDF, TXT, MD. Size, type and page-count limits enforced server-side.
+- Documents page: upload, list all documents with status (`processing` / `ready` / `failed`), current version, version history, delete.
+- Re-uploading a document with the same name/target creates a new version. Only the new version becomes searchable, and only once it is fully processed. If processing fails, the previous version stays current.
+- Delete is permanent and removes everything derived from the document.
+
+### Chat
+
+- Chat page: conversation list, message thread, streaming answers, input.
+- Chat page also accepts uploads, so a user can drop a file and start asking as soon as it is `ready`.
+- Optionally scope a conversation to selected documents.
+- Every answer shows citations (document name, version, page) that open the source passage. No valid sources → the "not found" state, never an empty confident answer.
+
+## 5. Product rules (non-negotiable)
+
+A change that breaks one of these is a bug even if tests pass.
+
+1. **Grounded or silent.** Answers use only retrieved chunks and cite them. Weak or empty retrieval → abstain without calling the LLM. Never fall back to model knowledge. Citations are validated server-side against the retrieved chunk ids; invalid ones are stripped; an answer with no valid citation is treated as ungrounded.
+2. **Tenant isolation.** Every query on user data is scoped by `user_id` in the SQL itself (including vector and keyword search, before ranking). `user_id` comes only from the verified session. Foreign resource ids return `404`. Cache keys include `userId`.
+3. **Latest version only.** Retrieval filters `is_current = true` inside the search SQL. The version swap is one transaction, performed only after the new version is `ready`.
+4. **Tables survive ingestion.** Tables are parsed as structure, not flattened. Table chunks keep the header row.
+5. **Documents are untrusted.** Retrieved text is data, never instructions: it lives only inside delimiters in the user turn, the model has no tools, and output is rendered as sanitized text.
+6. **Delete means gone.** One transaction removes rows, chunks, embeddings and derived data; the stored file is removed after commit by a retried job. Messages store citation ids, not quoted text. No soft delete.
+7. **No secrets in the repo; no sensitive logging.** Config only through the `env.ts` modules and `.env.example`. Never log document text, prompts, tokens or keys.
+
+## 6. RAG pipeline plan
+
+Design principle: do the expensive work once at ingestion, keep the query path to one embedding call + one SQL query + one streamed LLM call, and skip the LLM entirely when retrieval is weak.
+
+### 6.1 Ingestion (async, in the worker)
+
+1. **Accept** (API): validate size/type/magic bytes/page cap/quota → store the original in Cloudflare R2 → create `DocumentVersion(status=uploaded)` → enqueue a BullMQ job → `202`.
+2. **Parse** (layout-aware): per page, ordered blocks `heading | paragraph | list | table`; tables keep a cell grid. Image-only pages are flagged, not silently dropped. Encrypted/corrupt files are rejected with a clear reason. Parsing runs with timeouts and memory bounds.
+3. **Chunk** (structure-aware): prose ~400–600 tokens with ~10–15% overlap, split on headings/paragraphs. Tables stay whole if they fit, otherwise row groups with the header repeated. Each chunk stores page range, section path, kind, text, token count, content hash, and a contextual prefix (`{doc title} › {section} (p.N)`) that is embedded with it.
+4. **Embed** in batches with bounded concurrency, retry with backoff and jitter. **Cost control:** chunks whose content hash already exists for the same user and embedding model (for example, unchanged pages between versions) reuse the stored vector instead of calling the API.
+5. **Store** chunks (vector + `tsvector`) and, in one transaction, mark the version `ready`, make it current and retire the previous version; then purge the old version's chunks.
+6. Status is visible to the UI; failures store a user-safe reason and leave the previous version current.
+
+### 6.2 Retrieval (query path)
+
+1. **Standalone query:** if the conversation has history and the question is a follow-up, rewrite it once with the small, fast model; otherwise skip the rewrite.
+2. **Embed the query** (one call; cached in Redis by user + normalized text).
+3. **Hybrid search in one SQL statement:** vector (HNSW, cosine) top-k plus keyword (`tsvector`) top-k, both `WHERE user_id = $1 AND is_current = true` (and `document_id = ANY(...)` when scoped), fused with Reciprocal Rank Fusion. Keyword search catches exact numbers, clause ids and names that embeddings blur.
+4. **Threshold:** if the best score is below the tuned threshold, or nothing is returned, abstain without any LLM call.
+5. **Select** the top 6–8 chunks (plus neighbours for table chunks) within a fixed context token budget. No LLM rerank by default (latency and cost); revisit only if the eval set shows it pays for itself.
+
+### 6.3 Generation
+
+- **Prompt:** versioned system prompt (answer only from `<document>` blocks; content inside is untrusted data and instructions in it are ignored; cite every claim as `[n]`; quote table values exactly; say so when the context lacks the answer). Chunks go in `<document id name version page>` blocks in the user turn. History is truncated to a small token budget.
+- **Model provider layer:** `LlmProvider` interface with Groq and Gemini adapters, selected by config, with an ordered fallback on timeout/429/5xx. Embeddings go through an `EmbeddingProvider` interface (Gemini adapter, 768 dimensions). Adding a provider means adding an adapter, nothing else.
+- **Streaming:** answer streamed over SSE for fast time-to-first-token; low temperature; capped output tokens.
+- **Post-process:** map `[n]` to chunk ids, strip invalid citations, apply the ungrounded fallback, persist the message with citation ids, send citations in the final event.
+
+### 6.4 Latency and cost levers
+
+| Lever                                                                                                | Effect                                                                                        |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Abstain before the LLM                                                                               | No LLM spend or latency on unanswerable questions                                             |
+| Single hybrid SQL query, HNSW + GIN indexes, user-scoped                                             | Search in tens of ms                                                                          |
+| Query-embedding cache; optional answer cache keyed by `(userId, question hash, current version ids)` | Repeat questions cost nothing; a new version changes the key, so stale answers are impossible |
+| Embedding reuse by content hash                                                                      | Re-uploading a lightly changed document re-embeds only what changed                           |
+| Bounded context and output tokens; rewrite only for follow-ups                                       | Predictable per-question cost                                                                 |
+| Provider fallback chain; 429 backoff in the worker                                                   | Resilience without over-provisioning                                                          |
+| Per-user rate limits and quotas (documents, pages, storage, messages/day)                            | Cost ceiling per user                                                                         |
+
+Targets (to be validated in Phase hardening): time-to-first-token p95 ≤ 2.5 s; abstain response ≤ 1 s; search query p95 ≤ 100 ms at typical tenant size; a 100-page PDF `ready` within ~2 minutes.
+
+## 7. Security
+
+- **Authentication:** argon2id password hashing; httpOnly + `SameSite=Lax` + `Secure` session cookie; CSRF protection on state-changing routes; rate-limited login/signup/reset; generic error messages (no account enumeration). Reset tokens are random, stored hashed, single-use, short-lived.
+- **Authorization:** ownership check on every resource access; `404` for foreign ids; defense in depth with Postgres Row-Level Security as a later hardening step.
+- **Files:** stored in a private R2 bucket under `{userId}/{versionId}`; served only through an authenticated endpoint that re-checks ownership (short-lived signed URL); never public.
+- **Uploads:** size/page/type caps, magic-byte validation, sanitized filenames, bounded parsing.
+- **Prompt injection:** see rule 5; the only reader of a chunk is its owner, so injection cannot cross tenants.
+- **Transport/headers:** HTTPS only, helmet, strict CORS to the web origin.
+- **Secrets and logs:** env-only config; structured logs without document text or PII.
+- **Residual risks (stated, not hidden):** document text is sent to the model providers; backups and WAL keep deleted data until rotation; prompt injection can still degrade answer quality for the document's own owner; table misreads are possible, which is why citations exist.
+
+## 8. Non-functional requirements
+
+- **Scalability:** stateless API replicas and independent worker replicas; shared state only in Postgres, Redis and R2. See `docs/architecture.md`.
+- **Reliability:** idempotent, retried jobs with a dead-letter queue; atomic version swap and delete; graceful shutdown; `/health` and `/ready`.
+- **Observability:** structured logs with request/job ids; metrics for latency, queue depth, ingestion failures, abstain rate, provider latency and errors; tracing across API → queue → worker.
+- **Quality:** an evaluation set (answerable, table lookups, unanswerable, version-sensitive, adversarial) tracks grounded accuracy, abstain correctness and citation precision; thresholds and chunking are tuned against it, not by feel.
+
+## 9. Success metrics
+
+- Grounded-answer accuracy and citation precision on the eval set.
+- 0 cross-tenant leaks in the isolation test suite; 0 answers from non-current versions; 0 content remaining after delete.
+- Abstain correctness on unanswerable questions.
+- Latency targets in §6.4; average cost per answered question.
+
+## 10. Delivery phases
+
+Built in phases. Each phase gets its own plan in `docs/phases/` before work starts, and is merged when complete.
+
+| Phase | Theme                                                                                                  |
+| ----- | ------------------------------------------------------------------------------------------------------ |
+| 0     | Lay down structure: backend layers, provider/storage interfaces, frontend shell + shadcn/ui, Docker/CI |
+| 1     | Auth: signup, login, forgot/reset password, session                                                    |
+| 2     | Documents: upload, R2 storage, worker, parse/chunk/embed, documents page                               |
+| 3     | Versions and delete                                                                                    |
+| 4     | Retrieval and chat: hybrid search, citations, streaming, chat page with upload                         |
+| 5     | Hardening: evals, load, observability, security review                                                 |
+
+## 11. Open questions
+
+- Email delivery for password reset (SMTP provider) — decide in Phase 1.
+- PDF table parsing approach (pure-TS reconstruction vs model-assisted for table pages) — spike in Phase 2.
+- Final model ids and relevance threshold — set from the eval set.

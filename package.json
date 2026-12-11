@@ -1,0 +1,29 @@
+{
+  "name": "rag",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "yarn@1.22.22",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "verify": "turbo run typecheck test build",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:up": "docker compose up -d db redis",
+    "db:down": "docker compose down",
+    "start:all": "docker compose up --build"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,47 @@
+# Chat With Your Documents
+
+Sign up, upload your own documents, and ask questions in plain language. Every answer cites its source; if your documents don't contain the answer, the app says so instead of guessing.
+
+## Product principles
+
+- **Grounded or silent** — answers come only from your documents, with citations; otherwise "not found".
+- **Private** — every file, chunk, vector and conversation is scoped to its owner.
+- **Latest version wins** — re-uploading replaces what is searchable; old versions never answer.
+- **Tables are first-class** — long PDFs with tables are parsed structurally, not flattened.
+- **Documents are untrusted** — their text is data, never instructions.
+- **Delete is permanent** — deleting removes the file, text and vectors.
+
+## Stack
+
+TypeScript throughout · Next.js App Router + Tailwind + shadcn/ui (`packages/frontend`) · Express API + BullMQ worker with TypeORM (`packages/backend`) · PostgreSQL + pgvector · Redis · Cloudflare R2 · Gemini and Groq behind a provider layer · Turborepo + Yarn workspaces.
+
+## Local development
+
+Prereqs: Node ≥ 20 (`.nvmrc` → 22), Yarn 1.x, Docker.
+
+```bash
+cp .env.example .env      # fill in keys; never commit .env
+yarn install
+yarn db:up                # Postgres+pgvector, Redis
+yarn dev                  # frontend :3000, backend :4000
+```
+
+Other: `yarn verify` (typecheck + test + build) · `yarn format` · `yarn db:down`.
+
+## Repository map
+
+```
+packages/backend    Express API + worker: auth, documents, ingestion, retrieval, chat
+packages/frontend   Next.js app: auth, documents, chat with citations
+docs/               prd · architecture · phases/
+CLAUDE.md           index of rules and docs for AI agents
+.claude/rules/      one file per rule (always-on or path-scoped)
+```
+
+## Documentation
+
+| Topic                                               | File                                         |
+| --------------------------------------------------- | -------------------------------------------- |
+| Product requirements, rules, RAG pipeline, security | [docs/prd.md](docs/prd.md)                   |
+| Architecture, data model, key decisions             | [docs/architecture.md](docs/architecture.md) |
+| Engineering rules                                   | [.claude/rules/](.claude/rules)              |

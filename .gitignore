@@ -1,0 +1,37 @@
+# deps
+node_modules/
+.yarn/cache
+.pnp.*
+
+# build output
+dist/
+.next/
+out/
+.turbo/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# secrets: NEVER commit. Use .env.example for documented keys.
+.env
+.env.*
+!.env.example
+
+# local data (uploaded documents, db volumes)
+uploads/
+.data/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Claude Code local-only state
+.claude/settings.local.json
+CLAUDE.local.md
+
+# logs
+*.log
+npm-debug.log*
+yarn-error.log*
