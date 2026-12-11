@@ -1,0 +1,46 @@
+import type { ErrorRequestHandler } from 'express';
+import { ValidateError } from 'tsoa';
+import { AppError, ValidationError } from '../lib/errors.js';
+import { logger } from '../lib/logger.js';
+
+function toAppError(err: unknown): AppError {
+  if (err instanceof AppError) return err;
+  // tsoa request validation. Only paths and messages are returned: never echo submitted
+  // values, which can be passwords or document text.
+  if (err instanceof ValidateError) {
+    return new ValidationError(
+      'Request validation failed',
+      Object.entries(err.fields).map(([path, field]) => ({ path, message: field.message })),
+    );
+  }
+  // Errors raised by Express' body parser carry a `type`.
+  const type =
+    typeof err === 'object' && err !== null ? (err as { type?: unknown }).type : undefined;
+  if (type === 'entity.parse.failed') {
+    return new AppError('INVALID_JSON', 400, 'Request body is not valid JSON');
+  }
+  if (type === 'entity.too.large') {
+    return new AppError('PAYLOAD_TOO_LARGE', 413, 'Request body is too large');
+  }
+  return new AppError('INTERNAL_ERROR', 500, 'Something went wrong');
+}
+
+/** Single place errors are formatted. Never leaks stack traces or internal messages. */
+export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const appError = toAppError(err);
+  const log = req.log ?? logger;
+  if (appError.status >= 500) {
+    log.error({ err }, 'request failed');
+  }
+  res.status(appError.status).json({
+    error: {
+      code: appError.code,
+      message: appError.message,
+      ...(appError.details !== undefined ? { details: appError.details } : {}),
+    },
+  });
+};

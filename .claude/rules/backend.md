@@ -5,26 +5,36 @@ paths:
 
 # Backend conventions
 
-Express 5 + TypeScript (ESM, `NodeNext`: **relative imports need the `.js` extension**) + TypeORM on PostgreSQL/pgvector + BullMQ on Redis. Product rules: `docs/prd.md` §5. Layout and flows: `docs/architecture.md`.
+Express 5 + TypeScript (ESM, `NodeNext`: **relative imports need the `.js` extension**) + tsoa (routes, request validation, OpenAPI) + TypeORM on PostgreSQL/pgvector + BullMQ on Redis. Product rules: `docs/prd.md` §5. Layout and flows: `docs/architecture.md`.
 
 ## Request flow
 
-`route → middleware (rate limit, requireAuth, validate) → controller → service`
+`route → auth / validation / middleware → controller → service`, expressed with tsoa decorators on the controller:
 
-- **Routes** declare the path and attach middleware in that order. Validation is a zod schema per route (`*.schema.ts`) applied by `validate()`.
-- **Controllers** handle request and response only: read validated input and `req.auth`, call one service method, shape the response. No business logic, no DB access.
-- **Services** hold business logic and use TypeORM repositories and providers. They never import Express types.
-- Modules call each other through services, never through each other's repositories.
-- Throw typed `AppError`s; one error middleware formats them. No stack traces to clients.
+- **Route:** `@Route('documents')` + `@Get()` / `@Post()` on the controller method.
+- **Auth:** `@Security('session')` runs `expressAuthentication` (`middleware/authentication.ts`) first. It sets `request.auth`; read it with `getAuth(request)`.
+- **Validation:** the parameter types are the schema (`@Body() body: SignupRequest`, `@Query()`, `@Path()`). tsoa generates and enforces the validation, and extra properties are rejected. Constrain fields with JSDoc (`@minLength`, `@maxLength`, `@pattern`, `@minimum`, `@isInt`). `@format` is documentation only, so use `@pattern` for emails. Mind that validation runs after auth.
+- **Extra middleware:** `@Middlewares(rateLimit({...}))` (runs after auth, so per-user limits see the user).
+- **Controller:** extends tsoa `Controller`; translates HTTP to one service call and back. Document outcomes with `@Response`/`@SuccessResponse`/`@Tags`; use `this.setStatus()` for non-200. No business logic, no queries.
+- **Service:** business logic using TypeORM repositories and providers. No Express types.
+- Throw typed `AppError`s (`lib/errors.ts`); one error middleware formats them. tsoa validation failures become `VALIDATION_ERROR` with paths and messages only (never submitted values).
+
+## Adding a module
+
+1. `modules/<name>/<name>.controller.ts`, `<name>.service.ts`, `<name>.entity.ts` (if it has tables). Copy `modules/health` for the shape.
+2. Register the controller in `container.ts` (`buildContainer`). Controllers are built per request with their service.
+3. Run `yarn generate` (also runs on `yarn dev` and via Turbo before typecheck/build). It writes `src/generated/routes.ts` and `swagger.json`, which are **not committed**.
+4. Append entities to `database/entities.ts` and migrations to `database/migrations/index.ts`. Entities extend `AppBaseEntity` and declare explicit column types.
+
+API docs are served at `/docs` and `/openapi.json` (on outside production, `API_DOCS_ENABLED`).
 
 ## Rules
 
-- `user_id` comes from `req.auth` only. Every query on user data includes it in the SQL itself, including vector and keyword search. Foreign ids return `404`.
+- `user_id` comes from `getAuth(request)` only. Every query on user data includes it in the SQL itself, including vector and keyword search. Foreign ids return `404`.
 - API and worker are separate processes (`src/server.ts`, `src/worker.ts`) sharing the same code. The API stays stateless: no local disk or in-memory state another replica needs. Rate limits and caches live in Redis.
 - TypeORM `synchronize` stays off. Schema changes are migrations only.
 - LLM, embedding and storage access goes through the interfaces in `src/providers/`. Services never import a vendor SDK directly.
 - Prompts live in `modules/chat/prompts.ts` as versioned constants. Retrieved text goes inside `<document>` delimiters only.
-- `process.env` is read only in `config/env.ts`. Every variable is listed in `.env.example`. Never log document text, prompts, tokens or keys.
-- `strict` TypeScript. No `any`: use `unknown` + zod.
-- Tests next to code (`*.test.ts`); integration tests in `tests/` (need `yarn db:up`).
-- Commands: `yarn workspace @rag/backend dev|test|typecheck|build`.
+- `process.env` is read only in `config/env.ts` (zod). Every variable is listed in `.env.example`. Never log document text, prompts, tokens or keys.
+- `strict` TypeScript. No `any`: use `unknown`.
+- Commands (repo root): `yarn dev` (API + worker + spec watcher), `yarn generate`, `yarn migrate`, `yarn verify`.

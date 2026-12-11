@@ -41,13 +41,17 @@ Stateful dependencies: PostgreSQL (+ pgvector), Redis, Cloudflare R2. Nothing is
 ## Backend request flow
 
 ```
-route  →  middleware (auth, validate)  →  controller  →  service  →  TypeORM repository / provider
+route  →  auth / validation / middleware  →  controller  →  service  →  TypeORM repository / provider
 ```
 
-- **Route**: declares path and attaches middleware, in order: rate limit → `requireAuth` → `validate(schema)` (zod over body/params/query).
-- **Controller**: request/response only. Reads validated input and `req.auth`, calls one service method, shapes the HTTP response. No business logic, no queries.
+- **Route** (tsoa): `@Route` + `@Get`/`@Post` on the controller method. tsoa generates the Express routes and the OpenAPI spec from the controllers.
+- **Auth**: `@Security('session')` runs `expressAuthentication` first and sets `request.auth`.
+- **Validation**: the parameter types are the schema (`@Body()`, `@Query()`, `@Path()`, JSDoc constraints). Generated validation rejects bad input and extra properties; failures become `VALIDATION_ERROR` (paths and messages only).
+- **Middleware**: `@Middlewares(rateLimit(...))` after auth, so per-user limits see the user.
+- **Controller**: extends tsoa `Controller`; translates HTTP to one service call and back. No business logic, no queries.
 - **Service**: business logic and orchestration. Uses TypeORM repositories and providers. Knows nothing about Express.
 - Errors are typed `AppError`s thrown anywhere and formatted by one error middleware.
+- API docs: Swagger UI at `/docs`, OpenAPI at `/openapi.json` (on outside production, `API_DOCS_ENABLED`). The spec and routes are generated (`yarn generate`), not committed.
 
 ## Backend layout
 
@@ -57,21 +61,26 @@ src/
   worker.ts            worker entry (BullMQ processors)
   app.ts               createApp() factory, no side effects
   config/env.ts        the only place process.env is read (zod)
-  database/            data-source, entities registry, migrations/
-  middleware/          requireAuth, validate, rateLimit, errorHandler, requestId
-  queue/               BullMQ queue definitions, connection, job payload types
+  database/            data-source, base entity, entities registry, migrations/, migrate runner
+  middleware/          authentication (tsoa), rateLimit, errorHandler, notFound, requestId
+  queue/               BullMQ connection, queues, processors/, register-workers
+  container.ts         wires services into controllers (tsoa IoC), one place per phase
+  ioc.ts               controller container used by the generated routes
+  docs.ts              Swagger UI + OpenAPI endpoints
+  generated/           tsoa output: routes.ts, swagger.json (not committed)
+  types/               Express request augmentation (req.id, req.auth)
   providers/
     llm/               LlmProvider interface + groq, gemini adapters + fallback chain
     embedding/         EmbeddingProvider interface + gemini adapter
     storage/           FileStorage interface + r2 adapter (S3 API)
   lib/                 AppError, logger, hashing, small pure helpers
   modules/
-    auth/              *.routes.ts · *.controller.ts · *.service.ts · *.schema.ts · *.entity.ts
+    health/            reference module: /health (liveness), /ready (Postgres + Redis)
+    auth/              *.controller.ts · *.service.ts · *.entity.ts (request/response types live with the controller)
     documents/
     ingestion/         processors, parser, chunker (worker side)
     retrieval/         hybrid search service
     chat/              conversations, prompt builder, answer pipeline
-tests/                 integration tests (real Postgres + Redis)
 ```
 
 TypeORM: `synchronize` is always off; schema changes are migrations only. The pgvector extension, HNSW index and GIN (`tsvector`) index are created in migrations; similarity and hybrid search run as parameterized SQL through the query runner or query builder.
@@ -130,14 +139,15 @@ Structured JSON logs with request/job ids (no document text or PII) · metrics (
 
 ## Key decisions
 
-| Decision        | Choice                                                                                                                     | Why / trade-off                                                                                                                                                              |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repo shape      | Turborepo + Yarn 1 workspaces, two packages (`backend`, `frontend`)                                                        | One clone/install/`yarn verify`. Types are duplicated until a shared package is justified.                                                                                   |
-| Datastore       | One PostgreSQL 16 + pgvector (+ `tsvector`) via TypeORM                                                                    | Delete, version swap and tenant scoping stay single transactions/queries. Search uses raw SQL because TypeORM has no hybrid-search abstraction.                              |
-| Queue           | Redis + BullMQ, worker and API as separate processes                                                                       | Shared state for multiple replicas; ingestion load is isolated from request latency.                                                                                         |
-| File storage    | Cloudflare R2 (S3 API via `@aws-sdk/client-s3`) behind `FileStorage`                                                       | Private bucket, signed URLs, immediate delete; swappable to any S3-compatible store.                                                                                         |
-| Model providers | `LlmProvider` with Groq and Gemini adapters + config-driven fallback; `EmbeddingProvider` with a Gemini adapter (768 dims) | Provider-agnostic; fallback improves availability. Store `embeddingModel` per chunk; changing the embedder means re-embedding. Document text goes to providers — see PRD §7. |
-| Retrieval       | Hybrid vector + keyword in one SQL query with RRF; no LLM rerank by default                                                | Lowest latency/cost; rerank only if evals justify it.                                                                                                                        |
-| Versioning      | New row per upload; atomic swap of `isCurrent` after `ready`; purge old chunks                                             | No window with zero or mixed content; failure leaves the old version current.                                                                                                |
-| Delete          | Hard delete via FK cascade; R2 object removal after commit with retry; citations store ids only                            | Matches user expectation; backups/WAL residual risk is documented.                                                                                                           |
-| UI              | Next.js App Router + Tailwind + shadcn/ui                                                                                  | Accessible primitives, consistent design, minimal custom CSS.                                                                                                                |
+| Decision        | Choice                                                                                                                         | Why / trade-off                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repo shape      | Turborepo + Yarn 1 workspaces, two packages (`backend`, `frontend`)                                                            | One clone/install/`yarn verify`. Types are duplicated until a shared package is justified.                                                                                                                                                                                                                                                                                                                                                                                 |
+| Datastore       | One PostgreSQL 16 + pgvector (+ `tsvector`) via TypeORM                                                                        | Delete, version swap and tenant scoping stay single transactions/queries. Search uses raw SQL because TypeORM has no hybrid-search abstraction.                                                                                                                                                                                                                                                                                                                            |
+| Queue           | Redis + BullMQ, worker and API as separate processes                                                                           | Shared state for multiple replicas; ingestion load is isolated from request latency.                                                                                                                                                                                                                                                                                                                                                                                       |
+| File storage    | Cloudflare R2 (S3 API via `@aws-sdk/client-s3`) behind `FileStorage`                                                           | Private bucket, signed URLs, immediate delete; swappable to any S3-compatible store.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Model providers | `LlmProvider` with Groq and Gemini adapters + config-driven fallback; `EmbeddingProvider` with a Gemini adapter (768 dims)     | Provider-agnostic; fallback improves availability. Store `embeddingModel` per chunk; changing the embedder means re-embedding. Document text goes to providers — see PRD §7.                                                                                                                                                                                                                                                                                               |
+| Retrieval       | Hybrid vector + keyword in one SQL query with RRF; no LLM rerank by default                                                    | Lowest latency/cost; rerank only if evals justify it.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Versioning      | New row per upload; atomic swap of `isCurrent` after `ready`; purge old chunks                                                 | No window with zero or mixed content; failure leaves the old version current.                                                                                                                                                                                                                                                                                                                                                                                              |
+| Delete          | Hard delete via FK cascade; R2 object removal after commit with retry; citations store ids only                                | Matches user expectation; backups/WAL residual risk is documented.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| UI              | Next.js App Router + Tailwind + shadcn/ui                                                                                      | Accessible primitives, consistent design, minimal custom CSS.                                                                                                                                                                                                                                                                                                                                                                                                              |
+| API contract    | tsoa 6 (stable line) generates Express routes, request validation and the OpenAPI spec from controllers; Swagger UI at `/docs` | One source of truth: TypeScript types are the request schema, the validation and the documentation, so they cannot drift. Cost: generated files must be regenerated (`yarn generate`, automatic in dev and Turbo); tsoa's `@format` is documentation only, so use `@pattern`. Streaming answers (SSE) and multipart uploads are handled in controllers through the raw request/response and tsoa's `@UploadedFile`. tsoa 7 is still a release candidate, so 6.x is pinned. |

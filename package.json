@@ -17,9 +17,11 @@
     "verify": "turbo run typecheck test build",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "db:up": "docker compose up -d db redis",
-    "db:down": "docker compose down",
-    "start:all": "docker compose up --build"
+    "db:up": "sh scripts/compose.sh up -d --wait db redis",
+    "db:down": "sh scripts/compose.sh down",
+    "migrate": "yarn workspace @rag/backend migration:run",
+    "postinstall": "yarn workspace @rag/backend generate",
+    "generate": "turbo run generate"
   },
   "devDependencies": {
     "prettier": "^3.10.2",

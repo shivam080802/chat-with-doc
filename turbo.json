@@ -7,14 +7,18 @@
       "persistent": true
     },
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "generate"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
     "typecheck": {
-      "dependsOn": ["^typecheck"]
+      "dependsOn": ["^typecheck", "generate"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build", "generate"]
+    },
+    "generate": {
+      "inputs": ["$TURBO_DEFAULT$", "!src/generated/**"],
+      "outputs": ["src/generated/**"]
     }
   }
 }

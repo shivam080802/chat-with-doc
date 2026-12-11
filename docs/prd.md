@@ -139,14 +139,14 @@ Targets (to be validated in Phase hardening): time-to-first-token p95 ≤ 2.5 s;
 
 Built in phases. Each phase gets its own plan in `docs/phases/` before work starts, and is merged when complete.
 
-| Phase | Theme                                                                                                  |
-| ----- | ------------------------------------------------------------------------------------------------------ |
-| 0     | Lay down structure: backend layers, provider/storage interfaces, frontend shell + shadcn/ui, Docker/CI |
-| 1     | Auth: signup, login, forgot/reset password, session                                                    |
-| 2     | Documents: upload, R2 storage, worker, parse/chunk/embed, documents page                               |
-| 3     | Versions and delete                                                                                    |
-| 4     | Retrieval and chat: hybrid search, citations, streaming, chat page with upload                         |
-| 5     | Hardening: evals, load, observability, security review                                                 |
+| Phase | Theme                                                                                                                            |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | Lay down structure: backend layers, queue + worker, provider/storage interfaces, frontend shell + shadcn/ui, local infra compose |
+| 1     | Auth: signup, login, forgot/reset password, session                                                                              |
+| 2     | Documents: upload, R2 storage, worker, parse/chunk/embed, documents page                                                         |
+| 3     | Versions and delete                                                                                                              |
+| 4     | Retrieval and chat: hybrid search, citations, streaming, chat page with upload                                                   |
+| 5     | Hardening: evals, load, observability, security review                                                                           |
 
 ## 11. Open questions
 

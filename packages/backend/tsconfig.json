@@ -5,7 +5,10 @@
     "moduleResolution": "NodeNext",
     "outDir": "dist",
     "rootDir": ".",
-    "types": ["node"]
+    "types": ["node"],
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": false,
+    "useDefineForClassFields": false
   },
-  "include": ["src", "tests", "vitest.config.ts"]
+  "include": ["src", "vitest.config.ts"]
 }

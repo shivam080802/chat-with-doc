@@ -22,11 +22,16 @@ Prereqs: Node ≥ 20 (`.nvmrc` → 22), Yarn 1.x, Docker.
 ```bash
 cp .env.example .env      # fill in keys; never commit .env
 yarn install
-yarn db:up                # Postgres+pgvector, Redis
-yarn dev                  # frontend :3000, backend :4000
+yarn db:up                # Postgres+pgvector and Redis (docker compose)
+yarn migrate              # apply database migrations
+yarn dev                  # frontend :3000, API :4000, worker
 ```
 
-Other: `yarn verify` (typecheck + test + build) · `yarn format` · `yarn db:down`.
+API docs (Swagger UI): http://localhost:4000/docs · OpenAPI JSON: http://localhost:4000/openapi.json (on by default outside production, controlled by `API_DOCS_ENABLED`).
+
+Other: `yarn verify` (typecheck + build) · `yarn generate` (regenerate routes and the OpenAPI spec from controllers) · `yarn format` · `yarn db:down`.
+
+If port 5432 or 6379 is already in use, set `POSTGRES_PORT` / `REDIS_PORT` in `.env` and update the matching URLs.
 
 ## Repository map
 

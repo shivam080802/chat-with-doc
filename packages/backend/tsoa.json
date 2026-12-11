@@ -1,0 +1,26 @@
+{
+  "entryFile": "src/app.ts",
+  "noImplicitAdditionalProperties": "throw-on-extras",
+  "controllerPathGlobs": ["src/modules/**/*.controller.ts"],
+  "spec": {
+    "outputDirectory": "src/generated",
+    "specVersion": 3,
+    "name": "Chat With Your Documents API",
+    "description": "HTTP API for uploading documents and chatting with them. Errors always have the shape { error: { code, message, details? } }.",
+    "securityDefinitions": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "sid",
+        "description": "Session cookie set at login."
+      }
+    }
+  },
+  "routes": {
+    "routesDir": "src/generated",
+    "middleware": "express",
+    "esm": true,
+    "authenticationModule": "src/middleware/authentication.ts",
+    "iocModule": "src/ioc.ts"
+  }
+}

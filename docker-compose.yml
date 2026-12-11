@@ -1,6 +1,5 @@
-# Local infra. `yarn db:up` starts the infra services; `yarn start:all` runs the full stack.
-# NOTE: web/api/worker Dockerfiles land in Phase 0 (docs/phases/).
-# Until then only the infra services (db, redis) are usable.
+# Local infra only: PostgreSQL (+ pgvector) and Redis. `yarn db:up` starts both.
+# The API, worker and web app run on the host via `yarn dev`.
 # Credentials below are local-dev only.
 services:
   db:
@@ -10,7 +9,7 @@ services:
       POSTGRES_PASSWORD: rag
       POSTGRES_DB: rag
     ports:
-      - '5432:5432'
+      - '${POSTGRES_PORT:-5432}:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +21,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - '6379:6379'
+      - '${REDIS_PORT:-6379}:6379'
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s

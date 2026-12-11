@@ -6,3 +6,4 @@ coverage
 uploads
 yarn.lock
 *.pdf
+packages/backend/src/generated
