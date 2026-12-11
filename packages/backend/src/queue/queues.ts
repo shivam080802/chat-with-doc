@@ -8,7 +8,7 @@ export const QUEUE_NAMES = {
   email: 'email',
   /** Parse -> chunk -> embed -> store (Phase 2). */
   ingestion: 'ingestion',
-  /** Remove stored files after a delete commits (Phase 3). */
+  /** Remove stored files after a delete commits (Phase 5). */
   fileCleanup: 'file-cleanup',
 } as const;
 

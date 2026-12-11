@@ -14,7 +14,7 @@ export interface WorkerDeps {
   ingestion: IngestionService;
 }
 
-/** One entry per queue. Phase 3 adds the `file-cleanup` processor here. */
+/** One entry per queue. The versions-and-delete phase adds the `file-cleanup` processor here. */
 export function registerWorkers({ emailSender, ingestion }: WorkerDeps): Worker[] {
   const workers = [
     new Worker(QUEUE_NAMES.system, systemProcessor, {

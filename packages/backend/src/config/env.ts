@@ -55,6 +55,15 @@ const schema = z.object({
   PARSE_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(120),
   PARSE_MEMORY_MB: z.coerce.number().int().positive().default(1024),
 
+  // Retrieval (query path). Ranking weights live in modules/retrieval/config.ts.
+  RETRIEVAL_CANDIDATES: z.coerce.number().int().min(5).max(200).default(40),
+  RETRIEVAL_MAX_CHUNKS: z.coerce.number().int().min(1).max(30).default(8),
+  RETRIEVAL_CONTEXT_TOKENS: z.coerce.number().int().min(500).max(30000).default(6000),
+  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.5),
+  RETRIEVAL_EF_SEARCH: z.coerce.number().int().min(10).max(1000).default(100),
+  QUERY_EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  QUERY_EMBEDDING_CACHE_SECONDS: z.coerce.number().int().min(0).default(86400),
+
   LLM_PROVIDER: z.enum(['groq', 'gemini']).default('groq'),
   LLM_FALLBACK_PROVIDER: z.enum(['groq', 'gemini']).optional(),
   GROQ_API_KEY: z.string().optional(),
