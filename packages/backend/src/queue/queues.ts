@@ -32,7 +32,13 @@ export interface PasswordResetEmailPayload {
 export const JOB_NAMES = {
   passwordResetEmail: 'password-reset',
   authCleanup: 'auth-cleanup',
+  ingestVersion: 'ingest-version',
 } as const;
+
+/** Ids only: the file stays in storage and the text never travels through Redis. */
+export interface IngestVersionPayload {
+  versionId: string;
+}
 
 /**
  * `failFast` is for producers inside request handlers: without it a Redis outage would make

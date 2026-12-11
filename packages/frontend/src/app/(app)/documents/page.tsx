@@ -1,11 +1,9 @@
 import type { Metadata } from 'next';
-import { DocumentList } from '@/components/documents/document-list';
-import { UploadDropzone } from '@/components/documents/upload-dropzone';
+import { DocumentsView } from '@/components/documents/documents-view';
 
 export const metadata: Metadata = { title: 'Documents' };
 
 export default function DocumentsPage() {
-  // Phase 2 loads the user's documents from the API.
   return (
     <div className="space-y-6">
       <div>
@@ -14,8 +12,7 @@ export default function DocumentsPage() {
           Upload documents, then ask questions about them in Chat.
         </p>
       </div>
-      <UploadDropzone />
-      <DocumentList documents={[]} />
+      <DocumentsView />
     </div>
   );
 }

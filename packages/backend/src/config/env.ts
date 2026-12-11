@@ -34,12 +34,26 @@ const schema = z.object({
   SMTP_PASS: z.string().optional(),
   MAIL_FROM: z.string().optional(),
 
-  // Required from Phase 2 (documents) onward.
+  // Document storage: Cloudflare R2 (S3 API). Required in production; checked on first use in dev.
   R2_ACCOUNT_ID: z.string().optional(),
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
   R2_BUCKET: z.string().default('documents'),
+  // Overrides https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com (any S3-compatible endpoint).
+  R2_ENDPOINT: z.string().url().optional(),
+
+  // Upload limits and quotas.
   MAX_UPLOAD_MB: z.coerce.number().int().positive().default(50),
+  MAX_PAGES: z.coerce.number().int().positive().default(1000),
+  MAX_DOCUMENTS_PER_USER: z.coerce.number().int().positive().default(200),
+  MAX_STORAGE_MB_PER_USER: z.coerce.number().int().positive().default(1024),
+  MAX_PROCESSING_PER_USER: z.coerce.number().int().positive().default(5),
+
+  // Ingestion worker.
+  INGESTION_CONCURRENCY: z.coerce.number().int().positive().default(2),
+  EMBEDDING_BATCH_SIZE: z.coerce.number().int().positive().max(100).default(50),
+  PARSE_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(120),
+  PARSE_MEMORY_MB: z.coerce.number().int().positive().default(1024),
 
   LLM_PROVIDER: z.enum(['groq', 'gemini']).default('groq'),
   LLM_FALLBACK_PROVIDER: z.enum(['groq', 'gemini']).optional(),
@@ -61,7 +75,14 @@ const schemaWithRules = schema.superRefine((value, ctx) => {
       message: 'Replace the placeholder secret',
     });
   }
-  for (const key of ['SMTP_USER', 'SMTP_PASS'] as const) {
+  for (const key of [
+    'SMTP_USER',
+    'SMTP_PASS',
+    'R2_ACCOUNT_ID',
+    'R2_ACCESS_KEY_ID',
+    'R2_SECRET_ACCESS_KEY',
+    'GEMINI_API_KEY',
+  ] as const) {
     if (!value[key]) {
       ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required in production` });
     }

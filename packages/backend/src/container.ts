@@ -2,20 +2,32 @@ import { dataSource } from './database/data-source.js';
 import { ControllerContainer } from './ioc.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { createAuthService, type PasswordResetMailer } from './modules/auth/auth.service.js';
+import { DocumentsController } from './modules/documents/documents.controller.js';
+import {
+  createDocumentsService,
+  type DocumentsService,
+} from './modules/documents/documents.service.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { createHealthService, type ReadinessChecks } from './modules/health/health.service.js';
 import { getRedis } from './queue/connection.js';
-import { queuedPasswordResetMailer } from './queue/producers.js';
+import { enqueueIngestion, queuedPasswordResetMailer } from './queue/producers.js';
+import { getFileStorage } from './providers/factory.js';
+import type { FileStorage } from './providers/storage/types.js';
 
 /** Everything a controller's service needs from the outside world. Swappable in one place. */
 export interface AppDeps {
   readiness: ReadinessChecks;
   passwordResetMailer: PasswordResetMailer;
+  /** Resolved on first use, so the API boots without storage keys (uploads then answer 503). */
+  storage: () => FileStorage;
+  enqueueIngestion: (versionId: string) => Promise<void>;
 }
 
 export function defaultDeps(): AppDeps {
   return {
     passwordResetMailer: queuedPasswordResetMailer,
+    storage: getFileStorage,
+    enqueueIngestion,
     readiness: {
       postgres: async () => {
         await dataSource.query('SELECT 1');
@@ -27,13 +39,29 @@ export function defaultDeps(): AppDeps {
   };
 }
 
-/** Wires services into controllers. Each phase registers its controllers here. */
-export function buildContainer(deps: AppDeps): ControllerContainer {
-  const health = createHealthService(deps.readiness);
-  const auth = createAuthService({ dataSource, mailer: deps.passwordResetMailer });
+export interface AppServices {
+  health: ReturnType<typeof createHealthService>;
+  auth: ReturnType<typeof createAuthService>;
+  documents: DocumentsService;
+}
 
+export function buildServices(deps: AppDeps): AppServices {
+  return {
+    health: createHealthService(deps.readiness),
+    auth: createAuthService({ dataSource, mailer: deps.passwordResetMailer }),
+    documents: createDocumentsService({
+      dataSource,
+      storage: deps.storage,
+      redis: getRedis,
+      enqueueIngestion: deps.enqueueIngestion,
+    }),
+  };
+}
+
+/** Wires services into controllers. Each phase registers its controllers here. */
+export function buildContainer(services: AppServices): ControllerContainer {
   return new ControllerContainer()
-    .register(HealthController, () => new HealthController(health))
-    .register(AuthController, () => new AuthController(auth));
-  // Phase 2: .register(DocumentsController, () => new DocumentsController(documentsService))
+    .register(HealthController, () => new HealthController(services.health))
+    .register(AuthController, () => new AuthController(services.auth))
+    .register(DocumentsController, () => new DocumentsController(services.documents));
 }

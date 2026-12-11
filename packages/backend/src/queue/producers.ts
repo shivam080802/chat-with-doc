@@ -1,9 +1,16 @@
 import type { Queue } from 'bullmq';
 import { logger } from '../lib/logger.js';
 import type { PasswordResetMailer } from '../modules/auth/auth.service.js';
-import { createQueue, JOB_NAMES, QUEUE_NAMES, type PasswordResetEmailPayload } from './queues.js';
+import {
+  createQueue,
+  JOB_NAMES,
+  QUEUE_NAMES,
+  type IngestVersionPayload,
+  type PasswordResetEmailPayload,
+} from './queues.js';
 
 let emailQueue: Queue | undefined;
+let ingestionQueue: Queue | undefined;
 
 function getEmailQueue(): Queue {
   emailQueue ??= createQueue(QUEUE_NAMES.email, { failFast: true });
@@ -23,8 +30,16 @@ export const queuedPasswordResetMailer: PasswordResetMailer = {
   },
 };
 
+/** Queues ingestion of an uploaded version. The job id is the version id, so it is never queued twice. */
+export async function enqueueIngestion(versionId: string): Promise<void> {
+  ingestionQueue ??= createQueue(QUEUE_NAMES.ingestion, { failFast: true });
+  const payload: IngestVersionPayload = { versionId };
+  await ingestionQueue.add(JOB_NAMES.ingestVersion, payload, { jobId: versionId });
+}
+
 export async function closeQueues(): Promise<void> {
-  const queue = emailQueue;
+  const queues = [emailQueue, ingestionQueue];
   emailQueue = undefined;
-  await queue?.close();
+  ingestionQueue = undefined;
+  await Promise.all(queues.map((q) => q?.close()));
 }

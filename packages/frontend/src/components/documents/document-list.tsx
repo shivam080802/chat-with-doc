@@ -1,5 +1,9 @@
-import { FileTextIcon } from 'lucide-react';
+'use client';
+
+import { AlertTriangleIcon, FileTextIcon } from 'lucide-react';
+import Link from 'next/link';
 import { StatusBadge } from '@/components/documents/status-badge';
+import { versionFacts } from '@/components/documents/format';
 import type { DocumentSummary } from '@/lib/types';
 
 export function DocumentList({ documents }: { documents: DocumentSummary[] }) {
@@ -17,20 +21,38 @@ export function DocumentList({ documents }: { documents: DocumentSummary[] }) {
 
   return (
     <ul className="divide-y rounded-xl border">
-      {documents.map((doc) => (
-        <li key={doc.id} className="flex items-center justify-between gap-4 p-4">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium">{doc.title}</p>
-            <p className="text-xs text-muted-foreground">
-              {doc.currentVersion ? `Current: v${doc.currentVersion.versionNo}` : 'Not ready yet'}
-              {doc.latestVersion.id !== doc.currentVersion?.id
-                ? ` · v${doc.latestVersion.versionNo} ${doc.latestVersion.status === 'failed' ? 'failed' : 'processing'}`
-                : ''}
-            </p>
-          </div>
-          <StatusBadge status={doc.latestVersion.status} />
-        </li>
-      ))}
+      {documents.map((doc) => {
+        const latest = doc.latestVersion;
+        return (
+          <li key={doc.id} className="flex items-start justify-between gap-4 p-4">
+            <div className="min-w-0 space-y-1">
+              <Link
+                href={`/documents/${doc.id}`}
+                className="block truncate text-sm font-medium underline-offset-2 hover:underline focus-visible:underline"
+              >
+                {doc.title}
+              </Link>
+              <p className="text-xs text-muted-foreground">
+                {doc.currentVersion ? `Current: v${doc.currentVersion.versionNo} · ` : ''}
+                {versionFacts(latest)}
+              </p>
+              {latest.error ? (
+                <p className="text-xs text-destructive">{latest.error.message}</p>
+              ) : null}
+              {latest.warnings.map((warning) => (
+                <p
+                  key={warning.code}
+                  className="flex items-center gap-1 text-xs text-muted-foreground"
+                >
+                  <AlertTriangleIcon className="size-3 shrink-0" aria-hidden />
+                  {warning.message}
+                </p>
+              ))}
+            </div>
+            <StatusBadge status={latest.status} />
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -29,6 +29,12 @@ Express 5 + TypeScript (ESM, `NodeNext`: **relative imports need the `.js` exten
 
 API docs are served at `/docs` and `/openapi.json` (on outside production, `API_DOCS_ENABLED`).
 
+## Adding a document format
+
+1. `modules/ingestion/parsers/<type>.parser.ts` returning a `ParsedDocument` (blocks with `loc`; throw `ParseError(code, user-safe message)` for bad files; never log content).
+2. Register it in `parsers/index.ts`, add the format to `DocumentFormat` and the `format` CHECK (migration), and the extension + byte check to `modules/documents/file-type.ts`.
+3. Mirror the extension in the frontend's `features/documents/constants.ts`. The chunker needs no change. Bump a parser's id (`pdf@2`) when its output changes.
+
 ## Rules
 
 - `user_id` comes from `getAuth(request)` only. Every query on user data includes it in the SQL itself, including vector and keyword search. Foreign ids return `404`.

@@ -1,13 +1,21 @@
 import { Worker } from 'bullmq';
+import { env } from '../config/env.js';
 import type { EmailSender } from '../providers/email/types.js';
 import { logger } from '../lib/logger.js';
+import type { IngestionService } from '../modules/ingestion/ingest.service.js';
 import { bullConnectionOptions } from './connection.js';
 import { createEmailProcessor } from './processors/email.processor.js';
+import { createIngestionProcessor } from './processors/ingestion.processor.js';
 import { systemProcessor } from './processors/system.processor.js';
 import { QUEUE_NAMES } from './queues.js';
 
-/** One entry per queue. Later phases add `ingestion` and `file-cleanup` processors here. */
-export function registerWorkers(emailSender: EmailSender): Worker[] {
+export interface WorkerDeps {
+  emailSender: EmailSender;
+  ingestion: IngestionService;
+}
+
+/** One entry per queue. Phase 3 adds the `file-cleanup` processor here. */
+export function registerWorkers({ emailSender, ingestion }: WorkerDeps): Worker[] {
   const workers = [
     new Worker(QUEUE_NAMES.system, systemProcessor, {
       connection: bullConnectionOptions(),
@@ -16,6 +24,12 @@ export function registerWorkers(emailSender: EmailSender): Worker[] {
     new Worker(QUEUE_NAMES.email, createEmailProcessor(emailSender), {
       connection: bullConnectionOptions(),
       concurrency: 5,
+    }),
+    // Parsing runs in its own thread, so the lock keeps renewing during long documents.
+    new Worker(QUEUE_NAMES.ingestion, createIngestionProcessor(ingestion), {
+      connection: bullConnectionOptions(),
+      concurrency: env.INGESTION_CONCURRENCY,
+      lockDuration: 120_000,
     }),
   ];
 

@@ -33,6 +33,8 @@ Other: `yarn verify` (typecheck + build) · `yarn generate` (regenerate routes a
 
 Password-reset emails go out through Gmail SMTP: set `SMTP_USER` and `SMTP_PASS` in `.env` (a Google **App Password**, which needs 2-Step Verification). Without them the worker skips sending and logs a warning.
 
+Uploads are stored in Cloudflare R2 and embedded with Gemini: set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` (an R2 API token with Object Read & Write on that bucket) and `GEMINI_API_KEY`. Without them the app still starts; uploads answer `503` and processing reports that it is not available.
+
 If port 5432 or 6379 is already in use, set `POSTGRES_PORT` / `REDIS_PORT` in `.env` and update the matching URLs.
 
 ## Repository map

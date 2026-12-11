@@ -1,5 +1,7 @@
 import type { ErrorRequestHandler } from 'express';
+import multer from 'multer';
 import { ValidateError } from 'tsoa';
+import { env } from '../config/env.js';
 import { AppError, ValidationError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 
@@ -12,6 +14,12 @@ function toAppError(err: unknown): AppError {
       'Request validation failed',
       Object.entries(err.fields).map(([path, field]) => ({ path, message: field.message })),
     );
+  }
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return new AppError('FILE_TOO_LARGE', 413, `Files can be at most ${env.MAX_UPLOAD_MB} MB.`);
+    }
+    return new AppError('INVALID_UPLOAD', 400, 'Upload one file in the "file" field.');
   }
   // Errors raised by Express' body parser carry a `type`.
   const type =

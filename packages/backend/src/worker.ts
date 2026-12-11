@@ -1,6 +1,8 @@
 import { dataSource } from './database/data-source.js';
 import { logger } from './lib/logger.js';
+import { createIngestionService } from './modules/ingestion/ingest.service.js';
 import { createEmailSender } from './providers/email/smtp.js';
+import { getEmbeddingProvider, getFileStorage } from './providers/factory.js';
 import { createQueue, JOB_NAMES, QUEUE_NAMES } from './queue/queues.js';
 import { registerWorkers } from './queue/register-workers.js';
 
@@ -8,7 +10,14 @@ const SHUTDOWN_TIMEOUT_MS = 30_000;
 
 async function main(): Promise<void> {
   await dataSource.initialize();
-  const workers = registerWorkers(createEmailSender());
+  const workers = registerWorkers({
+    emailSender: createEmailSender(),
+    ingestion: createIngestionService({
+      dataSource,
+      storage: getFileStorage,
+      embedder: getEmbeddingProvider,
+    }),
+  });
 
   // Idempotent: the scheduler id makes repeated boots update one schedule instead of adding more.
   const systemQueue = createQueue(QUEUE_NAMES.system);

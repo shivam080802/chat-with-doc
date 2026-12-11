@@ -1,0 +1,136 @@
+'use client';
+
+import { AlertTriangleIcon, ArrowLeftIcon } from 'lucide-react';
+import Link from 'next/link';
+import { ChunkCard } from '@/components/documents/chunk-card';
+import { versionFacts } from '@/components/documents/format';
+import { OpenOriginalButton } from '@/components/documents/open-original-button';
+import { StatusBadge } from '@/components/documents/status-badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { isProcessing } from '@/features/documents/constants';
+import { useDocument, useDocumentChunks } from '@/features/documents/hooks';
+import { ApiError } from '@/lib/api';
+
+/** Document metadata and its extracted content: exactly what search will see. */
+export function DocumentDetailView({ id }: { id: string }) {
+  const document = useDocument(id);
+  const versionId = document.data?.currentVersion?.id ?? null;
+  const chunks = useDocumentChunks(id, versionId);
+
+  if (document.isPending) {
+    return (
+      <div className="space-y-3" aria-busy="true" aria-label="Loading document">
+        <Skeleton className="h-8 w-1/2" />
+        <Skeleton className="h-24 w-full" />
+      </div>
+    );
+  }
+  if (document.isError) {
+    const notFound = document.error instanceof ApiError && document.error.status === 404;
+    return (
+      <div
+        className="flex flex-col items-center gap-3 rounded-xl border p-8 text-center"
+        role="alert"
+      >
+        <p className="text-sm">
+          {notFound ? 'This document does not exist.' : 'Could not load this document.'}
+        </p>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/documents">Back to documents</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  const doc = document.data;
+  const latest = doc.latestVersion;
+  const items = chunks.data?.pages.flatMap((page) => page.items) ?? [];
+  const total = chunks.data?.pages[0]?.total ?? 0;
+
+  return (
+    <div className="space-y-6">
+      <Link
+        href="/documents"
+        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"
+      >
+        <ArrowLeftIcon className="size-4" aria-hidden />
+        Documents
+      </Link>
+
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <h1 className="truncate text-2xl font-semibold tracking-tight">{doc.title}</h1>
+          <p className="text-sm text-muted-foreground">
+            {latest.filename} · v{latest.versionNo} · {versionFacts(latest)}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <StatusBadge status={latest.status} />
+          <OpenOriginalButton documentId={doc.id} />
+        </div>
+      </div>
+
+      {latest.error ? (
+        <p
+          className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive"
+          role="alert"
+        >
+          {latest.error.message}
+        </p>
+      ) : null}
+      {latest.warnings.map((warning) => (
+        <p
+          key={warning.code}
+          className="flex items-center gap-2 rounded-lg border p-3 text-sm text-muted-foreground"
+        >
+          <AlertTriangleIcon className="size-4 shrink-0" aria-hidden />
+          {warning.message}
+        </p>
+      ))}
+
+      <section aria-labelledby="extracted" className="space-y-3">
+        <div>
+          <h2 id="extracted" className="text-lg font-semibold">
+            Extracted content
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            How the document was read and split for search{total ? ` (${total} chunks)` : ''}.
+          </p>
+        </div>
+        {!versionId ? (
+          <p className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
+            {isProcessing(latest.status)
+              ? 'The document is still being processed…'
+              : 'No content is available for this document.'}
+          </p>
+        ) : chunks.isPending ? (
+          <Skeleton className="h-32 w-full" />
+        ) : chunks.isError ? (
+          <div className="flex items-center gap-3 rounded-lg border p-4 text-sm" role="alert">
+            Could not load the content.
+            <Button variant="outline" size="sm" onClick={() => void chunks.refetch()}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <>
+            {items.map((chunk) => (
+              <ChunkCard key={chunk.id} chunk={chunk} />
+            ))}
+            {chunks.hasNextPage ? (
+              <Button
+                variant="outline"
+                onClick={() => void chunks.fetchNextPage()}
+                disabled={chunks.isFetchingNextPage}
+                className="w-full"
+              >
+                {chunks.isFetchingNextPage ? 'Loading…' : `Show more (${items.length} of ${total})`}
+              </Button>
+            ) : null}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

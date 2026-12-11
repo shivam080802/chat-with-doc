@@ -45,7 +45,8 @@ A multi-user web app where people sign up, upload their own documents, and ask q
 
 ### Documents
 
-- Upload PDF, TXT, MD. Size, type and page-count limits enforced server-side.
+- Upload PDF, DOCX, XLSX, CSV, Markdown and TXT. Size, type (magic bytes must match the extension), page-count and per-user quotas are enforced server-side. Legacy `.doc` / `.xls` are rejected with a clear message.
+- Each document has an "extracted content" view showing exactly how it was read and split for search.
 - Documents page: upload, list all documents with status (`processing` / `ready` / `failed`), current version, version history, delete.
 - Re-uploading a document with the same name/target creates a new version. Only the new version becomes searchable, and only once it is fully processed. If processing fails, the previous version stays current.
 - Delete is permanent and removes everything derived from the document.
@@ -76,8 +77,8 @@ Design principle: do the expensive work once at ingestion, keep the query path t
 ### 6.1 Ingestion (async, in the worker)
 
 1. **Accept** (API): validate size/type/magic bytes/page cap/quota → store the original in Cloudflare R2 → create `DocumentVersion(status=uploaded)` → enqueue a BullMQ job → `202`.
-2. **Parse** (layout-aware): per page, ordered blocks `heading | paragraph | list | table`; tables keep a cell grid. Image-only pages are flagged, not silently dropped. Encrypted/corrupt files are rejected with a clear reason. Parsing runs with timeouts and memory bounds.
-3. **Chunk** (structure-aware): prose ~400–600 tokens with ~10–15% overlap, split on headings/paragraphs. Tables stay whole if they fit, otherwise row groups with the header repeated. Each chunk stores page range, section path, kind, text, token count, content hash, and a contextual prefix (`{doc title} › {section} (p.N)`) that is embedded with it.
+2. **Parse** (one parser per type, one normalized output): PDF (`pdfjs-dist` with our own layout analysis: reading order across columns, headings from font size and section numbering, running headers/footers removed, ruled and borderless tables, multi-row headers), DOCX (`mammoth` → HTML → blocks), Markdown (`marked`), TXT (encoding detection + heading/list heuristics), CSV (`papaparse`), XLSX (`exceljs`, per sheet, merged cells and cached formula values). Every parser returns the same `heading | paragraph | list | table | code` blocks with locations, so the chunker never sees the file type. Image-only pages are flagged, not silently dropped (OCR is not supported yet). Encrypted/corrupt files are rejected with a clear reason. Parsing runs in a separate thread with a memory cap and a timeout.
+3. **Chunk** (structure-aware, format-agnostic): a heading of level 1–2 always starts a chunk, deeper ones unless the running chunk is still small. Prose targets ~450 tokens (max 700, min 120) with ~60 tokens of sentence overlap inside a section only. Tables are never cut mid-row: whole if they fit, otherwise row groups with the header repeated; wide tables and spreadsheets use record form (`Header: value · …`); a short title, units line or lead-in before a table travels with it. Each chunk stores page range (or sheet/rows), section path, kind, text, token count, content hash, and a contextual prefix (`Document: … | Section: … | Page N`) that is embedded and keyword-indexed with it but stored separately.
 4. **Embed** in batches with bounded concurrency, retry with backoff and jitter. **Cost control:** chunks whose content hash already exists for the same user and embedding model (for example, unchanged pages between versions) reuse the stored vector instead of calling the API.
 5. **Store** chunks (vector + `tsvector`) and, in one transaction, mark the version `ready`, make it current and retire the previous version; then purge the old version's chunks.
 6. Status is visible to the UI; failures store a user-safe reason and leave the previous version current.
@@ -151,5 +152,5 @@ Built in phases. Each phase gets its own plan in `docs/phases/` before work star
 
 ## 11. Open questions
 
-- PDF table parsing approach (pure-TS reconstruction vs model-assisted for table pages) — spike in Phase 2.
+- OCR for scanned PDFs (a `tesseract.js` adapter behind the same parser interface) and a heavier PDF engine if the eval set shows table extraction still falls short.
 - Final model ids and relevance threshold — set from the eval set.
