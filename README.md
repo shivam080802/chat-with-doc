@@ -31,6 +31,8 @@ API docs (Swagger UI): http://localhost:4000/docs · OpenAPI JSON: http://localh
 
 Other: `yarn verify` (typecheck + build) · `yarn generate` (regenerate routes and the OpenAPI spec from controllers) · `yarn format` · `yarn db:down`.
 
+Password-reset emails go out through Gmail SMTP: set `SMTP_USER` and `SMTP_PASS` in `.env` (a Google **App Password**, which needs 2-Step Verification). Without them the worker skips sending and logs a warning.
+
 If port 5432 or 6379 is already in use, set `POSTGRES_PORT` / `REDIS_PORT` in `.env` and update the matching URLs.
 
 ## Repository map

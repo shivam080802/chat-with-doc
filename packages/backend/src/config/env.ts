@@ -17,8 +17,22 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
 
-  // Required from Phase 1 (auth) onward.
-  JWT_SECRET: z.string().min(32).optional(),
+  // Auth (Phase 1). JWT_SECRET signs access tokens.
+  JWT_SECRET: z.string().min(32),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  // A just-rotated refresh token is still accepted this long (two tabs, lost responses).
+  REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().min(0).default(10),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().default(30),
+  // Public URL of the web app; used to build links in emails.
+  APP_URL: z.string().url().default('http://localhost:3000'),
+
+  // Outgoing email (Gmail SMTP + an App Password). Required in production.
+  SMTP_HOST: z.string().default('smtp.gmail.com'),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  MAIL_FROM: z.string().optional(),
 
   // Required from Phase 2 (documents) onward.
   R2_ACCOUNT_ID: z.string().optional(),
@@ -38,11 +52,27 @@ const schema = z.object({
   EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(768),
 });
 
+const schemaWithRules = schema.superRefine((value, ctx) => {
+  if (value.NODE_ENV !== 'production') return;
+  if (value.JWT_SECRET.startsWith('change-me')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['JWT_SECRET'],
+      message: 'Replace the placeholder secret',
+    });
+  }
+  for (const key of ['SMTP_USER', 'SMTP_PASS'] as const) {
+    if (!value[key]) {
+      ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required in production` });
+    }
+  }
+});
+
 export type Env = z.infer<typeof schema>;
 
 /** Pure parser, exported so tests can exercise it without touching process.env. */
 export function parseEnv(source: Record<string, string | undefined>): Env {
-  return schema.parse(source);
+  return schemaWithRules.parse(source);
 }
 
 export const env = parseEnv(process.env);

@@ -12,11 +12,12 @@ Express 5 + TypeScript (ESM, `NodeNext`: **relative imports need the `.js` exten
 `route → auth / validation / middleware → controller → service`, expressed with tsoa decorators on the controller:
 
 - **Route:** `@Route('documents')` + `@Get()` / `@Post()` on the controller method.
-- **Auth:** `@Security('session')` runs `expressAuthentication` (`middleware/authentication.ts`) first. It sets `request.auth`; read it with `getAuth(request)`.
+- **Auth:** `@Security('bearer')` runs `expressAuthentication` (`middleware/authentication.ts`) first: it verifies the `Authorization: Bearer` access-token JWT and sets `request.auth`; read it with `getAuth(request)`. Routes that are public simply omit `@Security`.
 - **Validation:** the parameter types are the schema (`@Body() body: SignupRequest`, `@Query()`, `@Path()`). tsoa generates and enforces the validation, and extra properties are rejected. Constrain fields with JSDoc (`@minLength`, `@maxLength`, `@pattern`, `@minimum`, `@isInt`). `@format` is documentation only, so use `@pattern` for emails. Mind that validation runs after auth.
 - **Extra middleware:** `@Middlewares(rateLimit({...}))` (runs after auth, so per-user limits see the user).
 - **Controller:** extends tsoa `Controller`; translates HTTP to one service call and back. Document outcomes with `@Response`/`@SuccessResponse`/`@Tags`; use `this.setStatus()` for non-200. No business logic, no queries.
 - **Service:** business logic using TypeORM repositories and providers. No Express types.
+- Cookie-authenticated routes (only `/auth/refresh` and `/auth/logout`) also use `requireSameOrigin`. Never read the refresh cookie anywhere else.
 - Throw typed `AppError`s (`lib/errors.ts`); one error middleware formats them. tsoa validation failures become `VALIDATION_ERROR` with paths and messages only (never submitted values).
 
 ## Adding a module
@@ -33,6 +34,7 @@ API docs are served at `/docs` and `/openapi.json` (on outside production, `API_
 - `user_id` comes from `getAuth(request)` only. Every query on user data includes it in the SQL itself, including vector and keyword search. Foreign ids return `404`.
 - API and worker are separate processes (`src/server.ts`, `src/worker.ts`) sharing the same code. The API stays stateless: no local disk or in-memory state another replica needs. Rate limits and caches live in Redis.
 - TypeORM `synchronize` stays off. Schema changes are migrations only.
+- Outgoing email goes through `EmailSender` and the `email` queue, never directly from a request handler. Never put a token, link or password in a log field.
 - LLM, embedding and storage access goes through the interfaces in `src/providers/`. Services never import a vendor SDK directly.
 - Prompts live in `modules/chat/prompts.ts` as versioned constants. Retrieved text goes inside `<document>` delimiters only.
 - `process.env` is read only in `config/env.ts` (zod). Every variable is listed in `.env.example`. Never log document text, prompts, tokens or keys.

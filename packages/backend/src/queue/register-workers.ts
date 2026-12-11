@@ -1,13 +1,19 @@
 import { Worker } from 'bullmq';
+import type { EmailSender } from '../providers/email/types.js';
 import { logger } from '../lib/logger.js';
 import { bullConnectionOptions } from './connection.js';
+import { createEmailProcessor } from './processors/email.processor.js';
 import { systemProcessor } from './processors/system.processor.js';
 import { QUEUE_NAMES } from './queues.js';
 
 /** One entry per queue. Later phases add `ingestion` and `file-cleanup` processors here. */
-export function registerWorkers(): Worker[] {
+export function registerWorkers(emailSender: EmailSender): Worker[] {
   const workers = [
     new Worker(QUEUE_NAMES.system, systemProcessor, {
+      connection: bullConnectionOptions(),
+      concurrency: 5,
+    }),
+    new Worker(QUEUE_NAMES.email, createEmailProcessor(emailSender), {
       connection: bullConnectionOptions(),
       concurrency: 5,
     }),

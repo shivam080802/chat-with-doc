@@ -1,5 +1,18 @@
 /** Shapes returned by the API. Mirrors docs/architecture.md (data model). */
 
+export interface User {
+  id: string;
+  email: string;
+}
+
+/** Returned by signup, login and refresh. The refresh token is an httpOnly cookie, never in JS. */
+export interface AuthSession {
+  user: User;
+  accessToken: string;
+  /** Access token lifetime in seconds. */
+  expiresIn: number;
+}
+
 export type DocumentStatus = 'uploaded' | 'parsing' | 'embedding' | 'ready' | 'failed';
 
 export interface DocumentVersion {

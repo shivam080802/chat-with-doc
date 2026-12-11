@@ -8,11 +8,11 @@
     "name": "Chat With Your Documents API",
     "description": "HTTP API for uploading documents and chatting with them. Errors always have the shape { error: { code, message, details? } }.",
     "securityDefinitions": {
-      "session": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "sid",
-        "description": "Session cookie set at login."
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Access token returned by signup, login and refresh. Expires after 15 minutes; renew it with POST /auth/refresh."
       }
     }
   },

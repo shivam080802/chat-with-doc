@@ -1,12 +1,22 @@
 import { dataSource } from './database/data-source.js';
 import { logger } from './lib/logger.js';
+import { createEmailSender } from './providers/email/smtp.js';
+import { createQueue, JOB_NAMES, QUEUE_NAMES } from './queue/queues.js';
 import { registerWorkers } from './queue/register-workers.js';
 
 const SHUTDOWN_TIMEOUT_MS = 30_000;
 
 async function main(): Promise<void> {
   await dataSource.initialize();
-  const workers = registerWorkers();
+  const workers = registerWorkers(createEmailSender());
+
+  // Idempotent: the scheduler id makes repeated boots update one schedule instead of adding more.
+  const systemQueue = createQueue(QUEUE_NAMES.system);
+  await systemQueue.upsertJobScheduler(
+    JOB_NAMES.authCleanup,
+    { pattern: '0 3 * * *' },
+    { name: JOB_NAMES.authCleanup },
+  );
   logger.info({ queues: workers.map((w) => w.name) }, 'worker started');
 
   let shuttingDown = false;
@@ -21,6 +31,7 @@ async function main(): Promise<void> {
     force.unref();
     // close() waits for in-flight jobs to finish.
     await Promise.all(workers.map((w) => w.close()));
+    await systemQueue.close();
     await dataSource.destroy();
     process.exit(0);
   };

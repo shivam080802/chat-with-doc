@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,22 +11,36 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useLogout, useSession } from '@/features/auth/hooks';
 
-/** Placeholder: Phase 1 shows the signed-in user and wires log out. */
 export function UserMenu() {
+  const router = useRouter();
+  const { data: user } = useSession();
+  const logout = useLogout();
+
+  const initial = user?.email.charAt(0).toUpperCase() ?? '?';
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" aria-label="Open account menu" className="rounded-full">
           <Avatar className="size-8">
-            <AvatarFallback>?</AvatarFallback>
+            <AvatarFallback>{initial}</AvatarFallback>
           </Avatar>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuLabel>My account</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuLabel className="truncate font-normal">
+          <span className="block text-xs text-muted-foreground">Signed in as</span>
+          <span className="block truncate text-sm">{user?.email}</span>
+        </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled>Log out</DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={logout.isPending}
+          onSelect={() => logout.mutate(undefined, { onSettled: () => router.replace('/login') })}
+        >
+          Log out
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

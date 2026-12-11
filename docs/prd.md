@@ -39,8 +39,9 @@ A multi-user web app where people sign up, upload their own documents, and ask q
 ### Auth
 
 - Sign up with email + password; log in; log out.
-- Forgot password → emailed single-use, short-lived reset link → set new password.
-- Session via httpOnly cookie; all non-auth routes require it.
+- Signup and login return a short-lived access token and set a rotating refresh token (httpOnly cookie). All non-auth routes require a valid access token; the client renews it silently.
+- Forgot password → emailed single-use, short-lived reset link → set new password. Resetting signs out every session.
+- Public pages: signup, login, forgot/reset password. Private pages: documents and chat.
 
 ### Documents
 
@@ -112,7 +113,7 @@ Targets (to be validated in Phase hardening): time-to-first-token p95 ≤ 2.5 s;
 
 ## 7. Security
 
-- **Authentication:** argon2id password hashing; httpOnly + `SameSite=Lax` + `Secure` session cookie; CSRF protection on state-changing routes; rate-limited login/signup/reset; generic error messages (no account enumeration). Reset tokens are random, stored hashed, single-use, short-lived.
+- **Authentication:** argon2id password hashing. Access token = 15-minute JWT sent as a bearer header and kept in browser memory only. Refresh token = random 256-bit value in an httpOnly, `SameSite=Strict`, `Secure`, `Path=/auth` cookie, stored hashed, rotated on every use; reuse of a rotated token revokes its whole session family. Bearer tokens are not ambient credentials, so normal routes need no CSRF token; the two cookie-authenticated routes (refresh, logout) check `Origin` on top of `SameSite`. Rate-limited signup/login/forgot/reset; generic errors for login and forgot-password (no account enumeration). Reset tokens are random, stored hashed, single-use, 30 minutes, and travel in the URL fragment. Accepted trade-off: a stolen access token works until it expires (at most 15 minutes), even after logout.
 - **Authorization:** ownership check on every resource access; `404` for foreign ids; defense in depth with Postgres Row-Level Security as a later hardening step.
 - **Files:** stored in a private R2 bucket under `{userId}/{versionId}`; served only through an authenticated endpoint that re-checks ownership (short-lived signed URL); never public.
 - **Uploads:** size/page/type caps, magic-byte validation, sanitized filenames, bounded parsing.
@@ -142,7 +143,7 @@ Built in phases. Each phase gets its own plan in `docs/phases/` before work star
 | Phase | Theme                                                                                                                            |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------- |
 | 0     | Lay down structure: backend layers, queue + worker, provider/storage interfaces, frontend shell + shadcn/ui, local infra compose |
-| 1     | Auth: signup, login, forgot/reset password, session                                                                              |
+| 1     | Auth: signup, login, access + refresh tokens, forgot/reset password (Gmail SMTP), route guards                                   |
 | 2     | Documents: upload, R2 storage, worker, parse/chunk/embed, documents page                                                         |
 | 3     | Versions and delete                                                                                                              |
 | 4     | Retrieval and chat: hybrid search, citations, streaming, chat page with upload                                                   |
@@ -150,6 +151,5 @@ Built in phases. Each phase gets its own plan in `docs/phases/` before work star
 
 ## 11. Open questions
 
-- Email delivery for password reset (SMTP provider) — decide in Phase 1.
 - PDF table parsing approach (pure-TS reconstruction vs model-assisted for table pages) — spike in Phase 2.
 - Final model ids and relevance threshold — set from the eval set.

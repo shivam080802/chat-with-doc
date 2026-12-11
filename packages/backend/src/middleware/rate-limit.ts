@@ -11,6 +11,8 @@ export interface RateLimitOptions {
   windowMs: number;
   limit: number;
   redis?: Redis;
+  /** Defaults to per user when authenticated, else per IP. Use it to key by something else (e.g. email). */
+  key?: (req: Request) => string;
 }
 
 /** Authenticated requests are limited per user, everything else per client IP. */
@@ -31,7 +33,7 @@ export function rateLimit(options: RateLimitOptions) {
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     passOnStoreError: true,
-    keyGenerator: rateLimitKey,
+    keyGenerator: options.key ?? rateLimitKey,
     store: new RedisStore({
       prefix: `rl:${options.name}:`,
       sendCommand: (command: string, ...args: string[]) =>
@@ -39,4 +41,16 @@ export function rateLimit(options: RateLimitOptions) {
     }),
     handler: (_req, _res, next) => next(new RateLimitedError()),
   });
+}
+
+/**
+ * Limits by the (unvalidated) `email` in the JSON body, falling back to the IP when it is
+ * missing or not a string. Stops one account being hammered from many addresses.
+ */
+export function emailKey(req: Request): string {
+  const email = (req.body as { email?: unknown } | undefined)?.email;
+  if (typeof email === 'string' && email.length > 0) {
+    return `email:${email.trim().toLowerCase().slice(0, 254)}`;
+  }
+  return rateLimitKey(req);
 }

@@ -4,6 +4,7 @@ import { env } from './config/env.js';
 import { dataSource } from './database/data-source.js';
 import { logger } from './lib/logger.js';
 import { closeSharedRedis } from './queue/connection.js';
+import { closeQueues } from './queue/producers.js';
 
 const SHUTDOWN_TIMEOUT_MS = 30_000;
 
@@ -28,6 +29,7 @@ async function main(): Promise<void> {
     server.close(() => {
       void (async () => {
         await dataSource.destroy();
+        await closeQueues();
         await closeSharedRedis();
         process.exit(0);
       })();
