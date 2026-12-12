@@ -3,11 +3,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Composer } from '@/components/chat/composer';
 import { MessageThread } from '@/components/chat/message-thread';
-import { ScopePicker } from '@/components/chat/scope-picker';
 import { SourceSheet } from '@/components/chat/source-sheet';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -17,7 +16,6 @@ import {
   conversationsKey,
   useAnswerStream,
   useConversation,
-  useUpdateConversation,
 } from '@/features/chat/hooks';
 import { ApiError } from '@/lib/api';
 import type { ConversationDetail } from '@/lib/types';
@@ -32,34 +30,16 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
   const [createdId, setCreatedId] = useState<string | null>(null);
   const activeId = conversationId ?? createdId ?? undefined;
   const conversation = useConversation(activeId);
-  const update = useUpdateConversation();
   const stream = useAnswerStream();
-  const [newScope, setNewScope] = useState<string[] | null>(null);
   const [source, setSource] = useState<{ messageId: string; n: number } | null>(null);
   const lastQuestion = useRef('');
-
-  const scope = activeId ? (conversation.data?.documentIds ?? null) : newScope;
-
-  const setScope = useCallback(
-    (ids: string[] | null) => {
-      if (activeId) {
-        update.mutate(
-          { id: activeId, documentIds: ids },
-          { onError: (err) => toast.error(err.message) },
-        );
-      } else {
-        setNewScope(ids);
-      }
-    },
-    [activeId, update],
-  );
 
   const ask = async (question: string) => {
     lastQuestion.current = question;
     let id = activeId;
     if (!id) {
       try {
-        const created = await chatApi.create({ documentIds: newScope ?? undefined });
+        const created = await chatApi.create({});
         id = created.id;
         client.setQueryData<ConversationDetail>(conversationKey(id), { ...created, messages: [] });
         setCreatedId(id);
@@ -74,14 +54,6 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
       if (result === 'done') router.replace(`/chat/${id}`);
     }
   };
-
-  // A document attached in a scoped conversation joins the scope.
-  const onUploaded = useCallback(
-    (documentId: string) => {
-      if (scope && !scope.includes(documentId)) setScope([...scope, documentId]);
-    },
-    [scope, setScope],
-  );
 
   if (conversationId && conversation.isError) {
     const notFound = conversation.error instanceof ApiError && conversation.error.status === 404;
@@ -114,7 +86,6 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
           {loading ? <Skeleton className="h-4 w-40" /> : (conversation.data?.title ?? 'New chat')}
         </h1>
-        <ScopePicker value={scope} onChange={setScope} disabled={loading || update.isPending} />
       </header>
       {loading ? (
         <div className="flex-1 space-y-4 p-4">
@@ -130,12 +101,7 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
           onDismiss={stream.dismiss}
         />
       )}
-      <Composer
-        onSend={(text) => void ask(text)}
-        onStop={stream.stop}
-        busy={stream.busy}
-        onUploaded={onUploaded}
-      />
+      <Composer onSend={(text) => void ask(text)} onStop={stream.stop} busy={stream.busy} />
       {activeId ? (
         <SourceSheet
           conversationId={activeId}

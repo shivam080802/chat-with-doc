@@ -10,6 +10,7 @@ import type { ContextBlock } from '../retrieval/context.js';
 import type { RetrievalResult, RetrievalService } from '../retrieval/retrieval.service.js';
 import { processAnswer } from './citations.js';
 import { Conversation } from './conversation.entity.js';
+import { sendPaced } from './pacing.js';
 import {
   cleanRewrite,
   historyWindow,
@@ -733,7 +734,7 @@ export function createChatService(deps: ChatDeps) {
             if (timings.firstToken === undefined)
               timings.firstToken = round(performance.now() - started);
             answer += chunk.text;
-            sink.send({ type: 'delta', text: chunk.text });
+            await sendPaced(chunk.text, (text) => sink.send({ type: 'delta', text }), sink.signal);
           }
           model = chunk.model ?? model;
           if (chunk.usage) usage = chunk.usage;

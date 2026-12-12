@@ -55,7 +55,7 @@ A multi-user web app where people sign up, upload their own documents, and ask q
 
 - Chat page: conversation list, message thread, streaming answers, input.
 - Chat page also accepts uploads, so a user can drop a file and start asking as soon as it is `ready`.
-- Optionally scope a conversation to selected documents.
+- Every conversation searches all of the user's documents (the API can still scope one to selected documents; the app does not offer it).
 - Every answer shows citations (document name, version, page) that open the source passage. No valid sources → the "not found" state, never an empty confident answer.
 
 ## 5. Product rules (non-negotiable)

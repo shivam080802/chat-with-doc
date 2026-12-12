@@ -1,7 +1,7 @@
 'use client';
 
 import { Loader2Icon, PaperclipIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { StatusBadge } from '@/components/documents/status-badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -16,11 +16,9 @@ interface ComposerProps {
   onStop: () => void;
   /** An answer is being written: sending waits, stopping is offered. */
   busy: boolean;
-  /** A document attached here finished uploading (the chat may add it to its scope). */
-  onUploaded?: (documentId: string) => void;
 }
 
-export function Composer({ onSend, onStop, busy, onUploaded }: ComposerProps) {
+export function Composer({ onSend, onStop, busy }: ComposerProps) {
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   // Attachments stay visible with their live processing status.
@@ -28,16 +26,6 @@ export function Composer({ onSend, onStop, busy, onUploaded }: ComposerProps) {
   const documents = useDocuments();
   const statusOf = (documentId?: string) =>
     documentId ? documents.data?.find((d) => d.id === documentId)?.latestVersion.status : undefined;
-
-  const reported = useRef(new Set<string>());
-  useEffect(() => {
-    for (const item of uploads.items) {
-      if (item.documentId && !reported.current.has(item.documentId)) {
-        reported.current.add(item.documentId);
-        onUploaded?.(item.documentId);
-      }
-    }
-  }, [uploads.items, onUploaded]);
 
   const processing = uploads.items.filter((item) => {
     const status = statusOf(item.documentId);
