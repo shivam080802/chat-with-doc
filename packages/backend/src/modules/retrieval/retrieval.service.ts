@@ -12,7 +12,15 @@ import { fuse } from './fusion.js';
 import { analyzeQuery } from './query.js';
 import { embedQuery } from './query-embedding.js';
 import { diversify, RrfReranker, type Reranker } from './rerank.js';
-import { keywordSearch, similarityFor, vectorSearch, type SearchScope } from './search.js';
+import { positional, pickReadingOrder } from './reading-order.js';
+import {
+  currentChunksById,
+  documentOutline,
+  keywordSearch,
+  similarityFor,
+  vectorSearch,
+  type SearchScope,
+} from './search.js';
 import type { Scored, Signals } from './types.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -243,6 +251,68 @@ export function createRetrievalService(deps: RetrievalDeps) {
           duplicatesRemoved: duplicates,
           embeddingCached: embedding?.cached ?? false,
           reranker: reranker.name,
+        },
+        timingsMs: timings,
+      };
+    },
+
+    /**
+     * Context for a whole-document question ("summarize this document"): the documents'
+     * current chunks in reading order instead of the chunks most similar to the query, which
+     * for such a question are weak and arbitrary. The budget is shared equally between the
+     * documents; see `pickReadingOrder` for what is kept when a document does not fit.
+     */
+    async readingOrder(request: {
+      userId: string;
+      documentIds: string[];
+      maxTokens: number;
+    }): Promise<RetrievalResult> {
+      const started = performance.now();
+      const documentIds = [...new Set(request.documentIds)];
+      if (documentIds.some((id) => !UUID.test(id))) {
+        throw new ValidationError('Request validation failed', [
+          { path: 'documentIds', message: 'Must be document ids' },
+        ]);
+      }
+      const share = Math.floor(request.maxTokens / Math.max(1, documentIds.length));
+      const outlines = await Promise.all(
+        documentIds.map((id) => documentOutline(deps.dataSource, request.userId, id)),
+      );
+      const chosen = outlines.flatMap((outline) => pickReadingOrder(outline, share));
+      const chunks = await currentChunksById(deps.dataSource, request.userId, documentIds, chosen);
+      const ordered = chunks.map((c, i) => positional(c, i, chunks.length));
+      const context = assembleContext(ordered, {
+        maxTokens: request.maxTokens,
+        maxChunks: Math.max(1, ordered.length),
+      });
+      const timings = { total: round(performance.now() - started) };
+      logger.info(
+        {
+          retrieval: {
+            mode: 'reading-order',
+            documents: documentIds.length,
+            chunks: outlines.reduce((sum, o) => sum + o.length, 0),
+            kept: ordered.length,
+            blocks: context.blocks.length,
+            contextTokens: context.tokenCount,
+            timingsMs: timings,
+          },
+        },
+        'retrieval',
+      );
+      return {
+        sufficient: context.blocks.length > 0,
+        bestSimilarity: null,
+        degraded: false,
+        results: ordered.map(toDto),
+        context,
+        stats: {
+          vectorHits: 0,
+          keywordHits: 0,
+          fusedCandidates: 0,
+          duplicatesRemoved: 0,
+          embeddingCached: false,
+          reranker: 'reading-order',
         },
         timingsMs: timings,
       };

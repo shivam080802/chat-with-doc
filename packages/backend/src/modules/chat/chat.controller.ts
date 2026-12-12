@@ -209,7 +209,10 @@ export class ChatController extends Controller {
   @Middlewares(rateLimit({ name: 'chat', windowMs: 60_000, limit: 20 }))
   @SuccessResponse(200, 'Event stream')
   @Response<ErrorResponse>(404, 'Conversation not found')
-  @Response<ErrorResponse>(409, 'An answer is already being written in this conversation')
+  @Response<ErrorResponse>(
+    409,
+    'An answer is already being written in this conversation, or an attached document is still processing (ATTACHMENT_PROCESSING) or failed (ATTACHMENT_FAILED)',
+  )
   @Response<ErrorResponse>(429, 'Too many questions, or the daily limit is reached')
   @Response<ErrorResponse>(503, 'Answering is not configured')
   public async send(

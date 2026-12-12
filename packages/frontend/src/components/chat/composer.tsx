@@ -1,12 +1,12 @@
 'use client';
 
 import { Loader2Icon, PaperclipIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { StatusBadge } from '@/components/documents/status-badge';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { ACCEPT_ATTRIBUTE, isProcessing } from '@/features/documents/constants';
-import { useDocuments, useUploads } from '@/features/documents/hooks';
+import { ACCEPT_ATTRIBUTE } from '@/features/documents/constants';
+import { useUploads } from '@/features/documents/hooks';
 
 const MAX_CHARS = 4000;
 
@@ -16,26 +16,43 @@ interface ComposerProps {
   onStop: () => void;
   /** An answer is being written: sending waits, stopping is offered. */
   busy: boolean;
+  /** A file uploaded here (or a duplicate of one already uploaded) joins the chat. */
+  onAttached: (documentId: string) => void;
+  /** Why the chat cannot be asked yet (an attached document is not ready), or null. */
+  blockedReason: string | null;
 }
 
-export function Composer({ onSend, onStop, busy }: ComposerProps) {
+export function Composer({ onSend, onStop, busy, onAttached, blockedReason }: ComposerProps) {
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
-  // Attachments stay visible with their live processing status.
+  // Chips show uploads in flight; once a file is uploaded it moves to the chat's header.
   const uploads = useUploads({ autoDismiss: false });
-  const documents = useDocuments();
-  const statusOf = (documentId?: string) =>
-    documentId ? documents.data?.find((d) => d.id === documentId)?.latestVersion.status : undefined;
+  const { dismiss } = uploads;
+  const reported = useRef(new Set<string>());
 
-  const processing = uploads.items.filter((item) => {
-    const status = statusOf(item.documentId);
-    return (
-      item.state === 'uploading' || item.state === 'queued' || (status && isProcessing(status))
-    );
-  });
+  useEffect(() => {
+    for (const item of uploads.items) {
+      if (!item.documentId || reported.current.has(item.key)) continue;
+      if (item.state !== 'done' && item.state !== 'error') continue;
+      reported.current.add(item.key);
+      if (item.state === 'error') {
+        // A duplicate: the existing document is attached instead.
+        toast.info(`“${item.name}” was already uploaded, so that document is attached.`);
+      }
+      onAttached(item.documentId);
+      dismiss(item.key);
+    }
+  }, [uploads.items, onAttached, dismiss]);
+
+  const uploading = uploads.items.filter(
+    (item) => item.state === 'uploading' || item.state === 'queued',
+  );
+  const reason = uploading.length
+    ? `Waiting for “${uploading[0]!.name}” to finish uploading…`
+    : blockedReason;
 
   const trimmed = text.trim();
-  const canSend = !busy && trimmed.length > 0 && trimmed.length <= MAX_CHARS;
+  const canSend = !busy && !reason && trimmed.length > 0 && trimmed.length <= MAX_CHARS;
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -56,7 +73,6 @@ export function Composer({ onSend, onStop, busy }: ComposerProps) {
       {uploads.items.length ? (
         <ul className="flex flex-wrap gap-2" aria-label="Attachments">
           {uploads.items.map((item) => {
-            const status = statusOf(item.documentId);
             return (
               <li
                 key={item.key}
@@ -70,8 +86,6 @@ export function Composer({ onSend, onStop, busy }: ComposerProps) {
                 </span>
                 {item.state === 'error' ? (
                   <span className="text-destructive">{item.error}</span>
-                ) : status ? (
-                  <StatusBadge status={status} />
                 ) : item.state === 'uploading' ? (
                   <span className="text-muted-foreground">{Math.round(item.progress * 100)}%</span>
                 ) : null}
@@ -91,11 +105,9 @@ export function Composer({ onSend, onStop, busy }: ComposerProps) {
           })}
         </ul>
       ) : null}
-      {processing.length ? (
-        <p className="text-xs text-muted-foreground">
-          Answers include an attached document once it is ready.
-        </p>
-      ) : null}
+      <p className="text-xs text-muted-foreground empty:hidden" role="status" aria-live="polite">
+        {reason}
+      </p>
       <div className="flex items-end gap-2">
         <Button
           type="button"

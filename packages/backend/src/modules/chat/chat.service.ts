@@ -10,6 +10,7 @@ import type { ContextBlock } from '../retrieval/context.js';
 import type { RetrievalResult, RetrievalService } from '../retrieval/retrieval.service.js';
 import { processAnswer } from './citations.js';
 import { Conversation } from './conversation.entity.js';
+import { isSummaryRequest, refersToOneDocument } from './intent.js';
 import { sendPaced } from './pacing.js';
 import {
   cleanRewrite,
@@ -47,7 +48,9 @@ const NO_DOCUMENTS_ANSWER =
   "You don't have any processed documents to search yet. Upload a document and ask again once it is ready.";
 const BLOCKED_ANSWER = "I can't answer this question from your documents.";
 const SCOPE_EMPTY_ANSWER =
-  'The documents this conversation was limited to have been deleted. Choose documents to search, or search all of them.';
+  'The documents attached to this chat have been deleted. Clear the attachments to search all your documents.';
+/** A whole-document question over more documents than this uses the normal search. */
+const MAX_READING_ORDER_DOCUMENTS = 3;
 
 /** Retrieval result for a conversation whose scoped documents were all deleted. */
 const EMPTY_RETRIEVAL: RetrievalResult = {
@@ -597,6 +600,7 @@ export function createChatService(deps: ChatDeps) {
 
       const conversation = await findConversation(userId, conversationId);
       const llm = deps.chatLlm(); // 503 now, before anything is stored, if not configured
+      await checkAttachmentsReady(userId, conversation);
       // Lock before quota, so a rejected duplicate request does not cost a question.
       const release = await lock(userId, conversationId);
       try {
@@ -656,20 +660,40 @@ export function createChatService(deps: ChatDeps) {
         // Retrieval (parallel inside: keyword ‖ embedding, then vector ‖ similarity).
         sink.send({ type: 'status', stage: 'searching' });
         const t1 = performance.now();
+        // The chat's attachments, or the one document "this document" points at, or all.
+        const focus =
+          conversation.documentIds ??
+          (refersToOneDocument(question) ? await thisDocument(userId, recent) : null);
         // An empty scope (its documents were deleted) searches nothing, not everything.
-        const scopeEmpty =
-          conversation.documentIds !== null && conversation.documentIds.length === 0;
+        const scopeEmpty = focus !== null && focus.length === 0;
+        const wholeDocument =
+          focus !== null &&
+          focus.length > 0 &&
+          focus.length <= MAX_READING_ORDER_DOCUMENTS &&
+          isSummaryRequest(question);
         const retrieval = scopeEmpty
           ? EMPTY_RETRIEVAL
-          : await deps.retrieval.search({
-              userId,
-              query: standalone ?? question,
-              documentIds: conversation.documentIds ?? undefined,
-            });
+          : wholeDocument
+            ? await deps.retrieval.readingOrder({
+                userId,
+                documentIds: focus,
+                maxTokens: env.CHAT_SUMMARY_CONTEXT_TOKENS,
+              })
+            : await deps.retrieval.search({
+                userId,
+                query: standalone ?? question,
+                documentIds: focus ?? undefined,
+              });
         timings.retrieval = round(performance.now() - t1);
         sink.signal.throwIfAborted();
+        // Tell the model which document "this document" means when it was not named.
+        const named =
+          focus?.length === 1 && refersToOneDocument(question)
+            ? `${question} ("this document" is the document the sources come from)`
+            : null;
 
         const retrievalMeta = {
+          mode: wholeDocument ? ('reading-order' as const) : ('search' as const),
           sufficient: retrieval.sufficient,
           bestSimilarity: retrieval.bestSimilarity,
           blocks: retrieval.context.blocks.length,
@@ -712,7 +736,7 @@ export function createChatService(deps: ChatDeps) {
 
         const prompt = fitPrompt({
           question,
-          standaloneQuestion: standalone,
+          standaloneQuestion: standalone ?? named,
           history: window.turns,
           summary: conversation.summary,
           blocks,
@@ -826,6 +850,60 @@ export function createChatService(deps: ChatDeps) {
       }
     },
   };
+
+  /**
+   * Attached documents must be ready before a question is answered from them, or the answer
+   * would silently leave them out. 409 before the stream opens, so nothing is stored.
+   */
+  async function checkAttachmentsReady(userId: string, conversation: Conversation) {
+    if (!conversation.documentIds?.length) return;
+    const rows = (await deps.dataSource.query(
+      `SELECT d.id, d.current_version_id IS NOT NULL AS ready,
+              (SELECT v.status FROM document_versions v
+                WHERE v.document_id = d.id AND v.user_id = $1
+                ORDER BY v.version_no DESC LIMIT 1) AS status
+         FROM documents d
+        WHERE d.user_id = $1 AND d.id = ANY($2::uuid[])`,
+      [userId, conversation.documentIds],
+    )) as { id: string; ready: boolean; status: string | null }[];
+    const failed = rows.filter((r) => !r.ready && r.status === 'failed').map((r) => r.id);
+    const processing = rows.filter((r) => !r.ready && r.status !== 'failed').map((r) => r.id);
+    if (failed.length) {
+      throw new AppError(
+        'ATTACHMENT_FAILED',
+        409,
+        'An attached document could not be processed. Remove it from this chat to ask.',
+        { documentIds: failed },
+      );
+    }
+    if (processing.length) {
+      throw new AppError(
+        'ATTACHMENT_PROCESSING',
+        409,
+        'An attached document is still processing. Ask again once it is ready.',
+        { documentIds: processing },
+      );
+    }
+  }
+
+  /**
+   * The document "this document" means in a chat without attachments: the one the latest
+   * answer cited, else the user's only ready document. Null when it cannot be told.
+   */
+  async function thisDocument(userId: string, recent: Message[]): Promise<string[] | null> {
+    const cited = recent.findLast((m) => m.role === 'assistant' && m.citations.length > 0)
+      ?.citations[0]?.documentId;
+    const rows = (await deps.dataSource.query(
+      `SELECT id FROM documents
+        WHERE user_id = $1 AND current_version_id IS NOT NULL
+          AND ($2::uuid IS NULL OR id = $2::uuid)
+        LIMIT 2`,
+      [userId, cited ?? null],
+    )) as { id: string }[];
+    if (cited && rows.length === 1) return [rows[0]!.id];
+    if (cited) return thisDocument(userId, []); // the cited document is gone
+    return rows.length === 1 ? [rows[0]!.id] : null;
+  }
 
   /** The abstain text: "no documents at all" differs from "not in your documents". */
   async function abstainText(

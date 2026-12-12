@@ -28,6 +28,8 @@ export interface MessageMeta {
   truncated?: boolean;
   errorCode?: string;
   retrieval?: {
+    /** `reading-order`: a whole-document question answered from the documents in order. */
+    mode?: 'search' | 'reading-order';
     sufficient: boolean;
     bestSimilarity: number | null;
     blocks: number;

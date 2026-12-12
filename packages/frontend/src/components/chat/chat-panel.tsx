@@ -3,26 +3,31 @@
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { AttachedDocuments } from '@/components/chat/attached-documents';
 import { Composer } from '@/components/chat/composer';
 import { MessageThread } from '@/components/chat/message-thread';
 import { SourceSheet } from '@/components/chat/source-sheet';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { chatApi } from '@/features/chat/api';
+import { blockedReason } from '@/features/chat/attachments';
 import {
   conversationKey,
   conversationsKey,
   useAnswerStream,
   useConversation,
 } from '@/features/chat/hooks';
+import { useDocuments } from '@/features/documents/hooks';
 import { ApiError } from '@/lib/api';
-import type { ConversationDetail } from '@/lib/types';
+import type { ConversationDetail, DocumentSummary } from '@/lib/types';
 
 /**
  * Thread + composer for one conversation, or a new one (`conversationId` absent): the
- * conversation is created on the first question, and the URL moves to it once answered.
+ * conversation is created on the first question or attachment, and the URL moves to it once
+ * answered. Files attached here become what the chat searches (none: all documents), and
+ * asking waits until they are processed.
  */
 export function ChatPanel({ conversationId }: { conversationId?: string }) {
   const router = useRouter();
@@ -33,6 +38,75 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
   const stream = useAnswerStream();
   const [source, setSource] = useState<{ messageId: string; n: number } | null>(null);
   const lastQuestion = useRef('');
+  const documents = useDocuments();
+  const [scopeBusy, setScopeBusy] = useState(false);
+
+  const scope = conversation.data?.documentIds ?? null;
+  const attached = (scope ?? [])
+    .map((id) => documents.data?.find((d) => d.id === id))
+    .filter((d): d is DocumentSummary => d !== undefined);
+  const blocked = blockedReason(attached);
+
+  // The id attachments go to, current even between creating a chat and the next render.
+  const idRef = useRef(activeId);
+  useEffect(() => {
+    idRef.current = activeId;
+  }, [activeId]);
+
+  const saveScope = useCallback(
+    async (id: string, documentIds: string[] | null) => {
+      const saved = await chatApi.update(id, { documentIds });
+      client.setQueryData<ConversationDetail>(conversationKey(id), (detail) =>
+        detail ? { ...detail, ...saved } : detail,
+      );
+    },
+    [client],
+  );
+
+  // Uploads finish one at a time; attaching them in order keeps each one in the scope.
+  const attachChain = useRef<Promise<void>>(Promise.resolve());
+  const attach = useCallback(
+    (documentId: string) => {
+      attachChain.current = attachChain.current.then(async () => {
+        try {
+          const id = idRef.current;
+          if (!id) {
+            const created = await chatApi.create({ documentIds: [documentId] });
+            client.setQueryData<ConversationDetail>(conversationKey(created.id), {
+              ...created,
+              messages: [],
+            });
+            idRef.current = created.id;
+            setCreatedId(created.id);
+            void client.invalidateQueries({ queryKey: conversationsKey, exact: true });
+            return;
+          }
+          const current =
+            client.getQueryData<ConversationDetail>(conversationKey(id))?.documentIds ?? [];
+          if (!current.includes(documentId)) await saveScope(id, [...current, documentId]);
+        } catch (err) {
+          toast.error(
+            err instanceof ApiError ? err.message : 'Could not attach the document to this chat',
+          );
+        }
+      });
+    },
+    [client, saveScope],
+  );
+
+  const changeScope = (documentIds: string[] | null) => {
+    if (!activeId) return;
+    setScopeBusy(true);
+    saveScope(activeId, documentIds)
+      .catch((err: unknown) =>
+        toast.error(err instanceof ApiError ? err.message : 'Could not update this chat'),
+      )
+      .finally(() => setScopeBusy(false));
+  };
+  const removeAttachment = (documentId: string) => {
+    const rest = (scope ?? []).filter((id) => id !== documentId);
+    changeScope(rest.length ? rest : null);
+  };
 
   const ask = async (question: string) => {
     lastQuestion.current = question;
@@ -82,10 +156,17 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
       aria-label="Conversation"
       className="flex h-[calc(100dvh-10rem)] min-h-[28rem] flex-1 flex-col rounded-xl border"
     >
-      <header className="flex items-center gap-3 border-b px-4 py-2.5">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
           {loading ? <Skeleton className="h-4 w-40" /> : (conversation.data?.title ?? 'New chat')}
         </h1>
+        <AttachedDocuments
+          scope={scope}
+          documents={documents.data ?? []}
+          onRemove={removeAttachment}
+          onClear={() => changeScope(null)}
+          disabled={scopeBusy || stream.busy}
+        />
       </header>
       {loading ? (
         <div className="flex-1 space-y-4 p-4">
@@ -101,7 +182,13 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
           onDismiss={stream.dismiss}
         />
       )}
-      <Composer onSend={(text) => void ask(text)} onStop={stream.stop} busy={stream.busy} />
+      <Composer
+        onSend={(text) => void ask(text)}
+        onStop={stream.stop}
+        busy={stream.busy}
+        onAttached={attach}
+        blockedReason={blocked}
+      />
       {activeId ? (
         <SourceSheet
           conversationId={activeId}

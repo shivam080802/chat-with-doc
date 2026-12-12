@@ -54,8 +54,8 @@ A multi-user web app where people sign up, upload their own documents, and ask q
 ### Chat
 
 - Chat page: conversation list, message thread, streaming answers, input.
-- Chat page also accepts uploads, so a user can drop a file and start asking as soon as it is `ready`.
-- Every conversation searches all of the user's documents (the API can still scope one to selected documents; the app does not offer it).
+- Chat page also accepts uploads. Files attached in a chat become what that chat searches (shown as removable chips; none attached = all of the user's documents). Asking waits until every attached file is `ready`; a failed one must be removed first (the API answers `409`).
+- Whole-document questions ("summarize this document", "key points") in a chat limited to 1–3 documents are answered from the documents in reading order, not from the most similar chunks. "This document" without attachments means the document the latest answer cited, else the user's only ready document.
 - Every answer shows citations (document name, version, page) that open the source passage. No valid sources → the "not found" state, never an empty confident answer.
 
 ## 5. Product rules (non-negotiable)

@@ -183,3 +183,54 @@ export async function similarityFor(
     return new Map(rows.map((r) => [r.id, Number(r.similarity)]));
   });
 }
+
+/** Where each current chunk of one document sits, without its text (cheap for long documents). */
+export interface ChunkOutline {
+  id: string;
+  ordinal: number;
+  sectionPath: string;
+  tokenCount: number;
+}
+
+/** The current version's chunks of one of the user's documents, in reading order. */
+export async function documentOutline(
+  dataSource: DataSource,
+  userId: string,
+  documentId: string,
+): Promise<ChunkOutline[]> {
+  return readOnly(dataSource, {}, async (runner) => {
+    const rows = (await runner.query(
+      `SELECT c.id, c.ordinal, c.section_path, c.token_count
+         FROM chunks c
+        WHERE c.user_id = $1 AND c.is_current AND c.document_id = $2
+        ORDER BY c.ordinal`,
+      [userId, documentId],
+    )) as { id: string; ordinal: number; section_path: string; token_count: number }[];
+    return rows.map((r) => ({
+      id: r.id,
+      ordinal: r.ordinal,
+      sectionPath: r.section_path,
+      tokenCount: r.token_count,
+    }));
+  });
+}
+
+/** Full current chunks by id, in reading order (document order as given, then ordinal). */
+export async function currentChunksById(
+  dataSource: DataSource,
+  userId: string,
+  documentIds: string[],
+  chunkIds: string[],
+): Promise<Candidate[]> {
+  if (chunkIds.length === 0) return [];
+  return readOnly(dataSource, {}, async (runner) => {
+    const rows = (await runner.query(
+      `SELECT ${COLUMNS}
+         FROM chunks c ${JOINS}
+        WHERE c.user_id = $1 AND c.is_current AND c.id = ANY($2::uuid[])
+        ORDER BY array_position($3::uuid[], c.document_id), c.ordinal`,
+      [userId, chunkIds, documentIds],
+    )) as Row[];
+    return rows.map(toCandidate);
+  });
+}

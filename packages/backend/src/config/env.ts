@@ -91,6 +91,8 @@ const schema = z.object({
   CHAT_HISTORY_TOKENS: z.coerce.number().int().min(0).max(8000).default(1500),
   CHAT_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8192).default(1200),
   CHAT_MAX_PROMPT_TOKENS: z.coerce.number().int().min(2000).max(200_000).default(16_000),
+  /** Context budget for whole-document questions ("summarize this document"). */
+  CHAT_SUMMARY_CONTEXT_TOKENS: z.coerce.number().int().min(1000).max(100_000).default(10_000),
   CHAT_REWRITE_TIMEOUT_MS: z.coerce.number().int().positive().default(4000),
   CHAT_MESSAGES_PER_DAY: z.coerce.number().int().positive().default(300),
   EMBEDDING_PROVIDER: z.enum(['gemini']).default('gemini'),
