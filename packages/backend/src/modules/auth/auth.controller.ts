@@ -14,7 +14,7 @@ import {
 } from 'tsoa';
 import type { ErrorResponse } from '../../lib/api-types.js';
 import { getAuth } from '../../middleware/authentication.js';
-import { emailKey, rateLimit } from '../../middleware/rate-limit.js';
+import { emailIpKey, emailKey, rateLimit } from '../../middleware/rate-limit.js';
 import { requireSameOrigin } from '../../middleware/same-origin.js';
 import type { AuthService, AuthUser, Session } from './auth.service.js';
 import { REFRESH_COOKIE, clearRefreshCookie, setRefreshCookie } from './refresh-cookie.js';
@@ -123,8 +123,28 @@ export class AuthController extends Controller {
   @Response<ErrorResponse>(401, 'Incorrect email or password')
   @Response<ErrorResponse>(429, 'Too many attempts')
   @Middlewares(
-    rateLimit({ name: 'login-ip', windowMs: FIFTEEN_MINUTES, limit: 10 }),
-    rateLimit({ name: 'login-email', windowMs: FIFTEEN_MINUTES, limit: 5, key: emailKey }),
+    // Failed attempts only, so signing in normally never counts. Per email + IP is tight; the
+    // per-email ceiling is looser, so a stranger cannot lock someone out with five requests.
+    rateLimit({
+      name: 'login-ip',
+      windowMs: FIFTEEN_MINUTES,
+      limit: 10,
+      skipSuccessfulRequests: true,
+    }),
+    rateLimit({
+      name: 'login-email-ip',
+      windowMs: FIFTEEN_MINUTES,
+      limit: 5,
+      key: emailIpKey,
+      skipSuccessfulRequests: true,
+    }),
+    rateLimit({
+      name: 'login-email',
+      windowMs: FIFTEEN_MINUTES,
+      limit: 30,
+      key: emailKey,
+      skipSuccessfulRequests: true,
+    }),
   )
   public async login(
     @Body() body: LoginRequest,

@@ -13,6 +13,8 @@ export interface RateLimitOptions {
   redis?: Redis;
   /** Defaults to per user when authenticated, else per IP. Use it to key by something else (e.g. email). */
   key?: (req: Request) => string;
+  /** Count only failed requests (status >= 400), e.g. for login attempts. */
+  skipSuccessfulRequests?: boolean;
 }
 
 /** Authenticated requests are limited per user, everything else per client IP. */
@@ -33,6 +35,7 @@ export function rateLimit(options: RateLimitOptions) {
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     passOnStoreError: true,
+    skipSuccessfulRequests: options.skipSuccessfulRequests ?? false,
     keyGenerator: options.key ?? rateLimitKey,
     store: new RedisStore({
       prefix: `rl:${options.name}:`,
@@ -53,4 +56,9 @@ export function emailKey(req: Request): string {
     return `email:${email.trim().toLowerCase().slice(0, 254)}`;
   }
   return rateLimitKey(req);
+}
+
+/** Email and client IP together: one address guessing at one account. */
+export function emailIpKey(req: Request): string {
+  return `${emailKey(req)}|${rateLimitKey({ ip: req.ip })}`;
 }

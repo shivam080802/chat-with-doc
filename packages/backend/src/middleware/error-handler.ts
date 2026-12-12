@@ -30,6 +30,13 @@ function toAppError(err: unknown): AppError {
   if (type === 'entity.too.large') {
     return new AppError('PAYLOAD_TOO_LARGE', 413, 'Request body is too large');
   }
+  // Other client errors from Express, body-parser or busboy (aborted request, unsupported
+  // charset, malformed path encoding) keep their 4xx status with a generic message.
+  const status =
+    typeof err === 'object' && err !== null ? (err as { status?: unknown }).status : undefined;
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return new AppError('BAD_REQUEST', status, 'The request could not be processed');
+  }
   return new AppError('INTERNAL_ERROR', 500, 'Something went wrong');
 }
 

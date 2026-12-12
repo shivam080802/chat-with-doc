@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
-import type { DataSource } from 'typeorm';
-import { dataSource } from './data-source.js';
+import { DataSource } from 'typeorm';
+import { env } from '../config/env.js';
+import { buildDataSourceOptions } from './data-source.js';
 import { logger } from '../lib/logger.js';
 
 export async function runMigrations(ds: DataSource): Promise<string[]> {
@@ -17,6 +18,13 @@ async function main(): Promise<void> {
   if (command !== 'run' && command !== 'revert') {
     throw new Error('Usage: migrate.ts <run|revert>');
   }
+  // No statement timeout here: index builds on large tables can run long.
+  const dataSource = new DataSource(
+    buildDataSourceOptions(env.DATABASE_URL, {
+      statementTimeoutMs: 0,
+      applicationName: 'rag-migrate',
+    }),
+  );
   await dataSource.initialize();
   try {
     if (command === 'run') {

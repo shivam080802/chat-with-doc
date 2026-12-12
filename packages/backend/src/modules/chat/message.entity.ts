@@ -32,6 +32,8 @@ export interface MessageMeta {
     bestSimilarity: number | null;
     blocks: number;
     degraded: boolean;
+    /** Chunk ids of each context block, in prompt order ([n-1] is source [n]). */
+    chunkIds?: string[][];
   };
   timingsMs?: Record<string, number>;
 }

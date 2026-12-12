@@ -15,6 +15,11 @@ const schema = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
   DATABASE_URL: z.string().min(1),
+  // Connections per process. One answer uses up to three at once (parallel searches).
+  DB_POOL_SIZE: z.coerce.number().int().min(2).max(200).default(20),
+  DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  // Backstop for runaway statements in the API and worker (migrations are exempt).
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
   REDIS_URL: z.string().min(1),
 
   // Auth (Phase 1). JWT_SECRET signs access tokens.

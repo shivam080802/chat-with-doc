@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import type { DataSource } from 'typeorm';
+import { Not, type DataSource } from 'typeorm';
 import { env } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import type { EmbeddingProvider } from '../../providers/embedding/types.js';
@@ -29,8 +29,11 @@ export interface IngestionService {
    * for problems with the file itself (not worth retrying).
    */
   ingestVersion(versionId: string): Promise<void>;
-  /** Marks a version failed with a user-safe reason and removes its partial chunks. */
-  markFailed(versionId: string, code: string, message: string): Promise<void>;
+  /**
+   * Marks a version failed with a user-safe reason and removes its partial chunks. A version
+   * that is already ready is left alone. Returns whether the version was marked.
+   */
+  markFailed(versionId: string, code: string, message: string): Promise<boolean>;
 }
 
 async function readAll(stream: Readable, limitBytes: number): Promise<Uint8Array> {
@@ -126,11 +129,17 @@ export function createIngestionService(deps: IngestionDeps): IngestionService {
     },
 
     async markFailed(versionId, code, message) {
-      await deleteVersionChunks(dataSource.manager, versionId);
-      await versions().update(
-        { id: versionId },
-        { status: 'failed', errorCode: code, errorMessage: message },
-      );
+      return dataSource.transaction(async (tx) => {
+        const result = await tx
+          .getRepository(DocumentVersion)
+          .update(
+            { id: versionId, status: Not('ready') },
+            { status: 'failed', errorCode: code, errorMessage: message },
+          );
+        if (!result.affected) return false;
+        await deleteVersionChunks(tx, versionId);
+        return true;
+      });
     },
   };
 }

@@ -48,6 +48,28 @@ function isUniqueViolation(err: unknown): boolean {
 const invalidCredentials = () =>
   new AppError('INVALID_CREDENTIALS', 401, 'Incorrect email or password');
 
+/**
+ * Revokes every live refresh token of a family or a user. A single `UPDATE ... WHERE revoked_at
+ * IS NULL` would miss the token a concurrent refresh is issuing: it waits on the old row's lock,
+ * then re-checks only that row with a snapshot taken before the new token existed. Locking the
+ * live rows first waits for that refresh to commit; the UPDATE then starts with a fresh
+ * snapshot that includes its new token (READ COMMITTED).
+ */
+async function revokeLiveTokens(
+  manager: EntityManager,
+  column: 'family_id' | 'user_id',
+  value: string,
+): Promise<void> {
+  await manager.query(
+    `SELECT id FROM refresh_tokens WHERE ${column} = $1 AND revoked_at IS NULL ORDER BY id FOR UPDATE`,
+    [value],
+  );
+  await manager.query(
+    `UPDATE refresh_tokens SET revoked_at = now() WHERE ${column} = $1 AND revoked_at IS NULL`,
+    [value],
+  );
+}
+
 /** Business logic only: no Express types in here. */
 export function createAuthService({ dataSource, mailer }: AuthServiceDeps) {
   const toUser = (user: User): AuthUser => ({ id: user.id, email: user.email });
@@ -74,6 +96,42 @@ export function createAuthService({ dataSource, mailer }: AuthServiceDeps) {
       refreshToken,
       refreshExpiresAt,
     };
+  }
+
+  /** Issues a reset link if the email has an account. Runs after the response is sent. */
+  async function sendResetLink(emailInput: string): Promise<void> {
+    const user = await dataSource
+      .getRepository(User)
+      .findOne({ where: { email: normalizeEmail(emailInput) } });
+    if (!user) return;
+
+    const token = randomToken();
+    await dataSource.transaction(async (manager) => {
+      // Only the newest link works.
+      await manager.update(
+        PasswordResetToken,
+        { userId: user.id, usedAt: IsNull() },
+        { usedAt: new Date() },
+      );
+      await manager.insert(PasswordResetToken, {
+        userId: user.id,
+        tokenHash: sha256(token),
+        expiresAt: new Date(Date.now() + env.PASSWORD_RESET_TTL_MINUTES * 60_000),
+        usedAt: null,
+      });
+    });
+
+    // The token sits in the URL fragment, so it never reaches server logs or Referer headers.
+    const link = `${env.APP_URL.replace(/\/$/, '')}/reset-password#token=${token}`;
+    try {
+      await mailer.send(user.email, link);
+    } catch (err) {
+      // Failing here would reveal that the account exists, so log and carry on.
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        'reset email not queued',
+      );
+    }
   }
 
   return {
@@ -132,13 +190,11 @@ export function createAuthService({ dataSource, mailer }: AuthServiceDeps) {
               (await manager.count(RefreshToken, {
                 where: { familyId: current.familyId, revokedAt: IsNull() },
               })) > 0;
-            // Just rotated (second tab, lost response) and the family is still live: allow.
-            if (!(withinGrace && familyActive)) {
-              await manager.update(
-                RefreshToken,
-                { familyId: current.familyId, revokedAt: IsNull() },
-                { revokedAt: now },
-              );
+            // Signed out (logout, reset, earlier reuse): nothing left to protect.
+            if (!familyActive) return { invalid: true };
+            // Just rotated (second tab, lost response): allow. Later, it means the token leaked.
+            if (!withinGrace) {
+              await revokeLiveTokens(manager, 'family_id', current.familyId);
               return { reused: true };
             }
           } else {
@@ -163,9 +219,9 @@ export function createAuthService({ dataSource, mailer }: AuthServiceDeps) {
         .getRepository(RefreshToken)
         .findOne({ where: { tokenHash: sha256(rawToken) } });
       if (!token) return;
-      await dataSource
-        .getRepository(RefreshToken)
-        .update({ familyId: token.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+      await dataSource.transaction((manager) =>
+        revokeLiveTokens(manager, 'family_id', token.familyId),
+      );
     },
 
     async me(userId: string): Promise<AuthUser> {
@@ -174,40 +230,19 @@ export function createAuthService({ dataSource, mailer }: AuthServiceDeps) {
       return toUser(user);
     },
 
-    /** Same result whether or not the email has an account (no account enumeration). */
+    /**
+     * Same result whether or not the email has an account (no account enumeration). The work
+     * runs after the caller is answered, so response time does not reveal it either.
+     */
     async forgotPassword(emailInput: string): Promise<void> {
-      const user = await dataSource
-        .getRepository(User)
-        .findOne({ where: { email: normalizeEmail(emailInput) } });
-      if (!user) return;
-
-      const token = randomToken();
-      await dataSource.transaction(async (manager) => {
-        // Only the newest link works.
-        await manager.update(
-          PasswordResetToken,
-          { userId: user.id, usedAt: IsNull() },
-          { usedAt: new Date() },
+      setImmediate(() => {
+        sendResetLink(emailInput).catch((err: unknown) =>
+          logger.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            'password reset request failed',
+          ),
         );
-        await manager.insert(PasswordResetToken, {
-          userId: user.id,
-          tokenHash: sha256(token),
-          expiresAt: new Date(Date.now() + env.PASSWORD_RESET_TTL_MINUTES * 60_000),
-          usedAt: null,
-        });
       });
-
-      // The token sits in the URL fragment, so it never reaches server logs or Referer headers.
-      const link = `${env.APP_URL.replace(/\/$/, '')}/reset-password#token=${token}`;
-      try {
-        await mailer.send(user.email, link);
-      } catch (err) {
-        // Failing here would reveal that the account exists, so log and carry on.
-        logger.error(
-          { err: err instanceof Error ? err.message : String(err) },
-          'reset email not queued',
-        );
-      }
     },
 
     async resetPassword(input: { token: string; password: string }): Promise<void> {
@@ -224,11 +259,7 @@ export function createAuthService({ dataSource, mailer }: AuthServiceDeps) {
         await manager.update(PasswordResetToken, { id: row.id }, { usedAt: now });
         await manager.update(User, { id: row.userId }, { passwordHash });
         // Everyone signed in with the old password is signed out.
-        await manager.update(
-          RefreshToken,
-          { userId: row.userId, revokedAt: IsNull() },
-          { revokedAt: now },
-        );
+        await revokeLiveTokens(manager, 'user_id', row.userId);
         return true;
       });
       if (!ok)

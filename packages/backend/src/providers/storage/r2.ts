@@ -61,9 +61,7 @@ export class R2FileStorage implements FileStorage {
     key: string,
     options: { expiresInSeconds: number; filename?: string },
   ): Promise<string> {
-    const disposition = options.filename
-      ? `attachment; filename*=UTF-8''${encodeURIComponent(options.filename)}`
-      : undefined;
+    const disposition = options.filename ? contentDisposition(options.filename) : undefined;
     return getSignedUrl(
       this.client,
       new GetObjectCommand({
@@ -78,4 +76,17 @@ export class R2FileStorage implements FileStorage {
   async delete(key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: key }));
   }
+}
+
+/**
+ * RFC 6266 attachment header: an ASCII `filename` fallback plus the exact name in RFC 5987
+ * `filename*` (which does not allow `'()*` unescaped, unlike `encodeURIComponent`).
+ */
+function contentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

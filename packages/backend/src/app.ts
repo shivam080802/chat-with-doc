@@ -7,11 +7,12 @@ import { env } from './config/env.js';
 import { buildContainer, buildServices, defaultDeps, type AppDeps } from './container.js';
 import { createDocsRouter } from './docs.js';
 import { RegisterRoutes } from './generated/routes.js';
-import { logger } from './lib/logger.js';
+import { logger, serializeError } from './lib/logger.js';
 import { createUploadMulter } from './modules/documents/upload-storage.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { notFound } from './middleware/not-found.js';
 import { requestId } from './middleware/request-id.js';
+import { allowedOrigins } from './middleware/same-origin.js';
 
 export interface AppOptions {
   /** Serve Swagger UI and the OpenAPI document. Defaults to on outside production. */
@@ -31,12 +32,14 @@ export function createApp(deps: AppDeps = defaultDeps(), options: AppOptions = {
   app.use(
     pinoHttp({
       logger,
+      // pino-http brings its own error serializer unless given one.
+      serializers: { err: serializeError },
       genReqId: (req) => (req as Request).id,
       autoLogging: { ignore: (req) => req.url === '/health' },
     }),
   );
   app.use(helmet());
-  app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+  app.use(cors({ origin: allowedOrigins, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   app.use((req, _res, next) => {

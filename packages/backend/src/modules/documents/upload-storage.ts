@@ -87,6 +87,7 @@ class Inspector extends Transform {
 export function createUploadStorage(deps: UploadStorageDeps): multer.StorageEngine {
   return {
     _handleFile(req: Request, file, cb) {
+      file.originalname = cleanFilename(file.originalname);
       void (async () => {
         const userId = req.auth?.userId;
         if (!userId) throw new AppError('UNAUTHORIZED', 401, 'Authentication required');
@@ -161,10 +162,32 @@ export function createUploadStorage(deps: UploadStorageDeps): multer.StorageEngi
   };
 }
 
+/**
+ * The client's filename is untrusted: it becomes the title, the duplicate-name match and the
+ * download name. Control characters (including CR/LF), path separators and bidi overrides are
+ * removed, the text is NFC-normalised, and the length is capped.
+ */
+export function cleanFilename(raw: string): string {
+  const cleaned = raw
+    .normalize('NFC')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\\/]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= 255) return cleaned || 'file';
+  // Keep the extension when shortening.
+  const dot = cleaned.lastIndexOf('.');
+  const ext = dot > 0 && cleaned.length - dot <= 10 ? cleaned.slice(dot) : '';
+  return cleaned.slice(0, 255 - ext.length) + ext;
+}
+
 /** The multer instance tsoa uses for uploads: one file, a few small fields, size capped. */
 export function createUploadMulter(deps: UploadStorageDeps): multer.Multer {
   return multer({
     storage: createUploadStorage(deps),
+    // Browsers send raw UTF-8 filenames; busboy's default (latin1) would garble "Résumé.pdf".
+    defParamCharset: 'utf8',
     limits: { fileSize: deps.maxBytes, files: 1, fields: 5, fieldSize: 4 * 1024, parts: 7 },
   });
 }

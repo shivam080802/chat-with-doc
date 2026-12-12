@@ -596,8 +596,14 @@ export function createChatService(deps: ChatDeps) {
 
       const conversation = await findConversation(userId, conversationId);
       const llm = deps.chatLlm(); // 503 now, before anything is stored, if not configured
-      await checkQuota(userId);
+      // Lock before quota, so a rejected duplicate request does not cost a question.
       const release = await lock(userId, conversationId);
+      try {
+        await checkQuota(userId);
+      } catch (err) {
+        await release();
+        throw err;
+      }
 
       let userMessage: Message | undefined;
       let opened = false;
@@ -607,7 +613,7 @@ export function createChatService(deps: ChatDeps) {
       const assistantId = randomUUID();
 
       try {
-        const [recent, saved] = await Promise.all([
+        const [earlier, saved] = await Promise.all([
           recentMessages(conversation.id, userId),
           messages().save(
             messages().create({
@@ -619,6 +625,8 @@ export function createChatService(deps: ChatDeps) {
           ),
         ]);
         userMessage = saved;
+        // The insert runs alongside the read, so the read may already see the new question.
+        const recent = earlier.filter((m) => m.id !== saved.id);
         const isFirst = recent.length === 0;
         const title =
           isFirst && conversation.title === DEFAULT_TITLE ? titleFrom(question) : undefined;
@@ -665,6 +673,8 @@ export function createChatService(deps: ChatDeps) {
           bestSimilarity: retrieval.bestSimilarity,
           blocks: retrieval.context.blocks.length,
           degraded: retrieval.degraded,
+          // Ids only, in prompt order: lets evaluation replay what the model was shown.
+          chunkIds: retrieval.context.blocks.map((b) => b.chunkIds),
         };
 
         // Grounded or silent: weak evidence → abstain without calling the model.
@@ -876,7 +886,16 @@ export function createChatService(deps: ChatDeps) {
   ) {
     // Counts and timings only: never the question, the documents or the answer.
     logger.info(
-      { chat: { status, model, promptTokens, usage, retrieval, timingsMs: timings } },
+      {
+        chat: {
+          status,
+          model,
+          promptTokens,
+          usage,
+          retrieval: retrieval && { ...retrieval, chunkIds: undefined },
+          timingsMs: timings,
+        },
+      },
       'answer',
     );
   }

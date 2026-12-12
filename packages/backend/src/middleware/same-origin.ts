@@ -2,7 +2,11 @@ import type { RequestHandler } from 'express';
 import { env } from '../config/env.js';
 import { ForbiddenError } from '../lib/errors.js';
 
-const allowed = new Set(env.CORS_ORIGIN.split(',').map((origin) => origin.trim()));
+/** `CORS_ORIGIN` may list several origins, comma-separated. Shared with the CORS middleware. */
+export const allowedOrigins = env.CORS_ORIGIN.split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const allowed = new Set(allowedOrigins);
 
 /**
  * CSRF defense for cookie-authenticated routes (refresh, logout) on top of `SameSite=Strict`:

@@ -213,82 +213,93 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
           .delete(upload.storageKey)
           .catch(() => undefined);
 
-      const existing = await versions().findOne({
-        where: { userId, sha256: upload.sha256 },
-        order: { createdAt: 'ASC' },
-      });
-      if (existing) {
-        await discard();
-        const same = options.documentId === existing.documentId;
-        throw new AppError(
-          'DUPLICATE_DOCUMENT',
-          409,
-          same
-            ? 'This file is the same as a version you already uploaded.'
-            : 'You have already uploaded this file.',
-          { documentId: existing.documentId },
-        );
-      }
-
-      let targetId: string | null = null;
-      if (options.documentId) {
-        targetId = (await ownDocument(userId, options.documentId)).id;
-      } else {
-        const rows = (await dataSource.query(
-          `SELECT v.document_id FROM document_versions v
-            WHERE v.user_id = $1 AND lower(v.filename) = lower($2)
-            ORDER BY v.created_at DESC LIMIT 1`,
-          [userId, upload.originalname.slice(0, 255)],
-        )) as { document_id: string }[];
-        targetId = rows[0]?.document_id ?? null;
-      }
-
-      const { doc, version } = await dataSource.transaction(async (tx) => {
-        let doc: Document;
-        let versionNo = 1;
-        if (targetId) {
-          // Row lock: concurrent uploads to one document get distinct version numbers.
-          await tx.query('SELECT id FROM documents WHERE id = $1 AND user_id = $2 FOR UPDATE', [
-            targetId,
-            userId,
-          ]);
-          const locked = await tx.getRepository(Document).findOneBy({ id: targetId, userId });
-          if (!locked) throw new NotFoundError('Document not found');
-          const [{ max }] = (await tx.query(
-            'SELECT COALESCE(MAX(version_no), 0)::int AS max FROM document_versions WHERE document_id = $1 AND user_id = $2',
-            [targetId, userId],
-          )) as [{ max: number }];
-          versionNo = max + 1;
-          if (options.title?.trim()) locked.title = options.title.trim();
-          locked.updatedAt = new Date();
-          doc = await tx.save(locked);
-        } else {
-          doc = await tx.save(
-            tx.create(Document, {
-              userId,
-              title: options.title?.trim() || titleFromFilename(upload.originalname),
-            }),
+      // Until the version row is committed, the stored object belongs to nobody: any failure
+      // (duplicate, foreign target, database error) removes it instead of orphaning it.
+      const register = async () => {
+        const existing = await versions().findOne({
+          where: { userId, sha256: upload.sha256 },
+          order: { createdAt: 'ASC' },
+        });
+        if (existing) {
+          const same = options.documentId === existing.documentId;
+          throw new AppError(
+            'DUPLICATE_DOCUMENT',
+            409,
+            same
+              ? 'This file is the same as a version you already uploaded.'
+              : 'You have already uploaded this file.',
+            { documentId: existing.documentId },
           );
         }
-        const version = await tx.save(
-          tx.create(DocumentVersion, {
-            id: upload.versionId,
-            documentId: doc.id,
-            userId,
-            versionNo,
-            filename: upload.originalname.slice(0, 255),
-            mime: upload.detectedMime,
-            format: upload.format,
-            sizeBytes: String(upload.size),
-            storageKey: upload.storageKey,
-            sha256: upload.sha256,
-            status: 'uploaded',
-            warnings: [],
-            isCurrent: false,
-          }),
-        );
-        return { doc, version };
-      });
+
+        let targetId: string | null = null;
+        if (options.documentId) {
+          targetId = (await ownDocument(userId, options.documentId)).id;
+        } else {
+          const rows = (await dataSource.query(
+            `SELECT v.document_id FROM document_versions v
+              WHERE v.user_id = $1 AND lower(v.filename) = lower($2)
+              ORDER BY v.created_at DESC LIMIT 1`,
+            [userId, upload.originalname.slice(0, 255)],
+          )) as { document_id: string }[];
+          targetId = rows[0]?.document_id ?? null;
+        }
+
+        return dataSource.transaction(async (tx) => {
+          let doc: Document;
+          let versionNo = 1;
+          if (targetId) {
+            // Row lock: concurrent uploads to one document get distinct version numbers.
+            await tx.query('SELECT id FROM documents WHERE id = $1 AND user_id = $2 FOR UPDATE', [
+              targetId,
+              userId,
+            ]);
+            const locked = await tx.getRepository(Document).findOneBy({ id: targetId, userId });
+            if (!locked) throw new NotFoundError('Document not found');
+            const [{ max }] = (await tx.query(
+              'SELECT COALESCE(MAX(version_no), 0)::int AS max FROM document_versions WHERE document_id = $1 AND user_id = $2',
+              [targetId, userId],
+            )) as [{ max: number }];
+            versionNo = max + 1;
+            if (options.title?.trim()) locked.title = options.title.trim();
+            locked.updatedAt = new Date();
+            doc = await tx.save(locked);
+          } else {
+            doc = await tx.save(
+              tx.create(Document, {
+                userId,
+                title: options.title?.trim() || titleFromFilename(upload.originalname),
+              }),
+            );
+          }
+          const version = await tx.save(
+            tx.create(DocumentVersion, {
+              id: upload.versionId,
+              documentId: doc.id,
+              userId,
+              versionNo,
+              filename: upload.originalname.slice(0, 255),
+              mime: upload.detectedMime,
+              format: upload.format,
+              sizeBytes: String(upload.size),
+              storageKey: upload.storageKey,
+              sha256: upload.sha256,
+              status: 'uploaded',
+              warnings: [],
+              isCurrent: false,
+            }),
+          );
+          return { doc, version };
+        });
+      };
+      let created: Awaited<ReturnType<typeof register>>;
+      try {
+        created = await register();
+      } catch (err) {
+        await discard();
+        throw err;
+      }
+      const { doc, version } = created;
 
       try {
         await deps.enqueueIngestion(version.id);

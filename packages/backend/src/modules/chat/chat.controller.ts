@@ -18,6 +18,7 @@ import {
   Tags,
 } from 'tsoa';
 import type { ErrorResponse } from '../../lib/api-types.js';
+import { trackLiveStream } from '../../lib/live-streams.js';
 import { getAuth } from '../../middleware/authentication.js';
 import { rateLimit } from '../../middleware/rate-limit.js';
 import type {
@@ -95,7 +96,19 @@ function sseSink(req: ExpressRequest, res: ExpressResponse) {
       res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
     },
   };
+  // On shutdown: tell the client, then abort; the service saves any partial answer.
+  const untrack = trackLiveStream(() => {
+    if (opened)
+      sink.send({
+        type: 'error',
+        code: 'SERVER_RESTARTING',
+        message: 'The server is restarting. Please ask again in a moment.',
+        retryable: true,
+      });
+    abort.abort(new Error('server shutting down'));
+  });
   const end = () => {
+    untrack();
     clearInterval(heartbeat);
     if (opened && !res.writableEnded) res.end();
   };

@@ -2,7 +2,7 @@ import { Queue } from 'bullmq';
 import { bullConnectionOptions } from './connection.js';
 
 export const QUEUE_NAMES = {
-  /** Infrastructure checks (`ping`). */
+  /** Infrastructure jobs: `ping`, token cleanup, the stuck-ingestion sweep. */
   system: 'system',
   /** Transactional email (password reset). */
   email: 'email',
@@ -32,6 +32,7 @@ export interface PasswordResetEmailPayload {
 export const JOB_NAMES = {
   passwordResetEmail: 'password-reset',
   authCleanup: 'auth-cleanup',
+  ingestionSweep: 'ingestion-sweep',
   ingestVersion: 'ingest-version',
   deleteFiles: 'delete-files',
 } as const;
