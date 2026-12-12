@@ -81,29 +81,73 @@ export interface Conversation {
   id: string;
   title: string;
   /** Document ids the conversation is limited to, or null for all documents. */
-  documentScope: string[] | null;
+  documentIds: string[] | null;
+  createdAt: string;
   updatedAt: string;
 }
 
 export interface Citation {
   /** The `[n]` marker used in the answer text. */
   n: number;
-  chunkId: string;
   documentId: string;
-  documentTitle: string;
-  versionNo: number;
-  page: number;
+  versionId: string;
+  chunkIds: string[];
+  /** Null when the source no longer exists (document deleted). */
+  documentTitle: string | null;
+  versionNo: number | null;
+  /** False when a newer version has replaced the cited one. */
+  isCurrentVersion: boolean;
+  pageStart: number | null;
+  pageEnd: number | null;
+  sectionPath: string | null;
+  available: boolean;
 }
+
+/**
+ * `complete`: a grounded answer. `abstained`: not found in the documents.
+ * `interrupted`: stopped or cut off mid-answer.
+ */
+export type MessageStatus = 'complete' | 'abstained' | 'interrupted';
 
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  citations: Citation[];
-  /** False when the assistant abstained ("not found in your documents"). */
+  status: MessageStatus;
+  /** True only for answers backed by at least one valid citation. */
   grounded: boolean;
+  citations: Citation[];
+  /** The answer hit the output length limit. */
+  truncated: boolean;
   createdAt: string;
 }
+
+export interface ConversationDetail extends Conversation {
+  messages: Message[];
+}
+
+export interface Passage {
+  chunkId: string;
+  kind: ChunkKind;
+  text: string;
+  pageStart: number | null;
+  pageEnd: number | null;
+}
+
+export interface MessageSource extends Citation {
+  passages: Passage[];
+}
+
+export type AnswerStage = 'rewriting' | 'searching' | 'generating';
+
+/** Server-sent events of one answer. */
+export type ChatEvent =
+  | { type: 'start'; conversation: Conversation; userMessage: Message; assistantMessageId: string }
+  | { type: 'status'; stage: AnswerStage }
+  | { type: 'sources'; standaloneQuery: string | null; sources: Citation[] }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; conversation: Conversation; message: Message }
+  | { type: 'error'; code: string; message: string; retryable: boolean };
 
 export interface ApiErrorBody {
   error: { code: string; message: string; details?: unknown };

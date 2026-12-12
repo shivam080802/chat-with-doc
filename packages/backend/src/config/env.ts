@@ -64,12 +64,21 @@ const schema = z.object({
   QUERY_EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   QUERY_EMBEDDING_CACHE_SECONDS: z.coerce.number().int().min(0).default(86400),
 
-  LLM_PROVIDER: z.enum(['groq', 'gemini']).default('groq'),
-  LLM_FALLBACK_PROVIDER: z.enum(['groq', 'gemini']).optional(),
-  GROQ_API_KEY: z.string().optional(),
-  GROQ_MODEL: z.string().default('openai/gpt-oss-120b'),
+  // Generation (Gemini). The chat model answers; the fallback takes over on timeout/429/5xx
+  // before the first token; the fast model rewrites follow-ups and summarises long chats.
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_CHAT_MODEL: z.string().default('gemini-3.8-flash'),
+  GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_FAST_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high']).default('low'),
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+
+  // Chat. Token budgets bound the cost of every answer.
+  CHAT_HISTORY_TOKENS: z.coerce.number().int().min(0).max(8000).default(1500),
+  CHAT_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8192).default(1200),
+  CHAT_MAX_PROMPT_TOKENS: z.coerce.number().int().min(2000).max(200_000).default(16_000),
+  CHAT_REWRITE_TIMEOUT_MS: z.coerce.number().int().positive().default(4000),
+  CHAT_MESSAGES_PER_DAY: z.coerce.number().int().positive().default(300),
   EMBEDDING_PROVIDER: z.enum(['gemini']).default('gemini'),
   EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(768),

@@ -1,5 +1,5 @@
 import { Badge } from '@/components/ui/badge';
-import type { Chunk } from '@/lib/types';
+import type { Chunk, ChunkKind } from '@/lib/types';
 
 const isPipeRow = (line: string) => line.startsWith('|') && line.endsWith('|');
 const isSeparator = (line: string) => /^\|(\s*-{3,}\s*\|)+$/.test(line);
@@ -82,6 +82,14 @@ function where(chunk: Chunk): string | null {
   return null;
 }
 
+/** A chunk's text by kind: tables as tables, code preformatted, the rest as text. */
+export function ChunkText({ kind, text }: { kind: ChunkKind; text: string }) {
+  if (kind === 'table') return <TableText text={text} />;
+  if (kind === 'code')
+    return <pre className="overflow-x-auto rounded bg-muted p-3 text-xs">{text}</pre>;
+  return <p className="text-sm whitespace-pre-wrap">{text}</p>;
+}
+
 /** One chunk as it will be searched: section, location, kind and the exact text. */
 export function ChunkCard({ chunk }: { chunk: Chunk }) {
   const location = where(chunk);
@@ -97,13 +105,7 @@ export function ChunkCard({ chunk }: { chunk: Chunk }) {
           #{chunk.ordinal + 1} · {chunk.tokenCount} tokens
         </span>
       </header>
-      {chunk.kind === 'table' ? (
-        <TableText text={chunk.text} />
-      ) : chunk.kind === 'code' ? (
-        <pre className="overflow-x-auto rounded bg-muted p-3 text-xs">{chunk.text}</pre>
-      ) : (
-        <p className="text-sm whitespace-pre-wrap">{chunk.text}</p>
-      )}
+      <ChunkText kind={chunk.kind} text={chunk.text} />
     </article>
   );
 }

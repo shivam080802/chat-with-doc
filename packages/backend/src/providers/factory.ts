@@ -1,6 +1,9 @@
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { GeminiEmbeddingProvider } from './embedding/gemini.js';
+import { FallbackLlmProvider } from './llm/fallback.js';
+import { GeminiLlmProvider } from './llm/gemini.js';
+import type { LlmProvider } from './llm/types.js';
 import type { EmbeddingProvider } from './embedding/types.js';
 import { R2FileStorage } from './storage/r2.js';
 import type { FileStorage } from './storage/types.js';
@@ -38,4 +41,27 @@ export function getEmbeddingProvider(): EmbeddingProvider {
     env.EMBEDDING_DIMENSIONS,
   );
   return embedder;
+}
+
+let chatLlm: LlmProvider | undefined;
+let fastLlm: LlmProvider | undefined;
+
+function geminiChain(models: string[]): LlmProvider {
+  if (!env.GEMINI_API_KEY) throw notConfigured('Answer generation', 'GEMINI_API_KEY');
+  const unique = [...new Set(models.filter(Boolean))];
+  return new FallbackLlmProvider(
+    unique.map((model) => new GeminiLlmProvider(env.GEMINI_API_KEY!, model, env.LLM_TIMEOUT_MS)),
+  );
+}
+
+/** The answer model, with the fallback model behind it (failover before the first token). */
+export function getChatLlm(): LlmProvider {
+  chatLlm ??= geminiChain([env.GEMINI_CHAT_MODEL, env.GEMINI_FALLBACK_MODEL]);
+  return chatLlm;
+}
+
+/** The small, fast model for follow-up rewriting and summaries (the chat model backs it up). */
+export function getFastLlm(): LlmProvider {
+  fastLlm ??= geminiChain([env.GEMINI_FAST_MODEL, env.GEMINI_CHAT_MODEL]);
+  return fastLlm;
 }

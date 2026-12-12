@@ -2,6 +2,8 @@ import { dataSource } from './database/data-source.js';
 import { ControllerContainer } from './ioc.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { createAuthService, type PasswordResetMailer } from './modules/auth/auth.service.js';
+import { ChatController } from './modules/chat/chat.controller.js';
+import { createChatService, type ChatService } from './modules/chat/chat.service.js';
 import { DocumentsController } from './modules/documents/documents.controller.js';
 import {
   createDocumentsService,
@@ -16,7 +18,13 @@ import { HealthController } from './modules/health/health.controller.js';
 import { createHealthService, type ReadinessChecks } from './modules/health/health.service.js';
 import { getRedis } from './queue/connection.js';
 import { enqueueIngestion, queuedPasswordResetMailer } from './queue/producers.js';
-import { getEmbeddingProvider, getFileStorage } from './providers/factory.js';
+import {
+  getChatLlm,
+  getEmbeddingProvider,
+  getFastLlm,
+  getFileStorage,
+} from './providers/factory.js';
+import type { LlmProvider } from './providers/llm/types.js';
 import type { EmbeddingProvider } from './providers/embedding/types.js';
 import type { FileStorage } from './providers/storage/types.js';
 
@@ -29,6 +37,9 @@ export interface AppDeps {
   enqueueIngestion: (versionId: string) => Promise<void>;
   /** Resolved on first use; without a key, retrieval runs keyword-only. */
   embedder: () => EmbeddingProvider;
+  /** Answer and fast models, resolved on first use (answers then 503 without a key). */
+  chatLlm: () => LlmProvider;
+  fastLlm: () => LlmProvider;
 }
 
 export function defaultDeps(): AppDeps {
@@ -37,6 +48,8 @@ export function defaultDeps(): AppDeps {
     storage: getFileStorage,
     enqueueIngestion,
     embedder: getEmbeddingProvider,
+    chatLlm: getChatLlm,
+    fastLlm: getFastLlm,
     readiness: {
       postgres: async () => {
         await dataSource.query('SELECT 1');
@@ -53,9 +66,15 @@ export interface AppServices {
   auth: ReturnType<typeof createAuthService>;
   documents: DocumentsService;
   retrieval: RetrievalService;
+  chat: ChatService;
 }
 
 export function buildServices(deps: AppDeps): AppServices {
+  const retrieval = createRetrievalService({
+    dataSource,
+    embedder: deps.embedder,
+    redis: getRedis,
+  });
   return {
     health: createHealthService(deps.readiness),
     auth: createAuthService({ dataSource, mailer: deps.passwordResetMailer }),
@@ -65,7 +84,14 @@ export function buildServices(deps: AppDeps): AppServices {
       redis: getRedis,
       enqueueIngestion: deps.enqueueIngestion,
     }),
-    retrieval: createRetrievalService({ dataSource, embedder: deps.embedder, redis: getRedis }),
+    retrieval,
+    chat: createChatService({
+      dataSource,
+      redis: getRedis,
+      retrieval,
+      chatLlm: deps.chatLlm,
+      fastLlm: deps.fastLlm,
+    }),
   };
 }
 
@@ -75,5 +101,6 @@ export function buildContainer(services: AppServices): ControllerContainer {
     .register(HealthController, () => new HealthController(services.health))
     .register(AuthController, () => new AuthController(services.auth))
     .register(DocumentsController, () => new DocumentsController(services.documents))
-    .register(RetrievalController, () => new RetrievalController(services.retrieval));
+    .register(RetrievalController, () => new RetrievalController(services.retrieval))
+    .register(ChatController, () => new ChatController(services.chat));
 }

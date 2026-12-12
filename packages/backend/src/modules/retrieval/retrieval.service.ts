@@ -233,7 +233,7 @@ export function createRetrievalService(deps: RetrievalDeps) {
           request.includePrompt && sufficient
             ? {
                 version: ANSWER_PROMPT_VERSION,
-                messages: buildAnswerMessages(query.text, context.blocks),
+                messages: buildAnswerMessages({ question: query.text, sources: context.blocks }),
               }
             : undefined,
         stats: {

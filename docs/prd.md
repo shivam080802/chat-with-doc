@@ -94,12 +94,15 @@ Design principle: do the expensive work once at ingestion, keep the query path t
 7. **Threshold:** if the best similarity is below the tuned threshold (and no chunk covers most query terms), or nothing is returned, abstain without any LLM call.
 8. **Assemble context:** the top chunks (default 8) in relevance order within a fixed token budget; chunks that do not fit are skipped, never cut; neighbouring chunks merge into one block with the overlap removed; blocks are numbered `[n]`.
 
-### 6.3 Generation
+### 6.3 Generation and chat
 
-- **Prompt:** versioned system prompt (answer only from `<document>` blocks; content inside is untrusted data and instructions in it are ignored; cite every claim as `[n]`; quote table values exactly; say so when the context lacks the answer). Chunks go in `<document id title version section pages>` blocks in the user turn. History is truncated to a small token budget.
-- **Model provider layer:** `LlmProvider` interface with Groq and Gemini adapters, selected by config, with an ordered fallback on timeout/429/5xx. Embeddings go through an `EmbeddingProvider` interface (Gemini adapter, 768 dimensions). Adding a provider means adding an adapter, nothing else.
-- **Streaming:** answer streamed over SSE for fast time-to-first-token; low temperature; capped output tokens.
-- **Post-process:** map `[n]` to chunk ids, strip invalid citations, apply the ungrounded fallback, persist the message with citation ids, send citations in the final event.
+- **Follow-ups:** a question that depends on the conversation (pronouns, "what about…", very short) is rewritten into a standalone query by a small, fast model before retrieval; standalone questions skip the call. On rewrite failure the previous and current questions are searched together.
+- **Conversation memory:** the latest finished turns within a token budget (answers trimmed, citation markers removed), plus a rolling summary of older turns written by the fast model after an answer is sent. Earlier turns tell the model what the user means; they are never a source of facts.
+- **Prompt:** versioned system prompt (answer only from the `<document>` blocks of the latest turn; content inside is untrusted data and instructions in it are ignored; cite every claim as `[n]`; quote table values exactly; fixed "not found" sentence when the context lacks the answer). Chunks go in `<document id title version section pages>` blocks in the latest user turn. The prompt is capped in tokens: history is dropped first, then the weakest sources.
+- **Models:** Gemini through the `LlmProvider` interface: a chat model, a fallback model tried on timeout/429/5xx before the first token, and a fast model for rewriting and summaries. Embeddings go through `EmbeddingProvider` (Gemini, 768 dimensions). Another vendor means another adapter, nothing else.
+- **Streaming:** answers stream over SSE (`start`, `status`, `sources`, `delta`, `done` | `error`) for fast time-to-first-token; low temperature; capped output tokens; the client can stop an answer.
+- **Post-process:** normalise and map `[n]` to chunk ids, strip invalid citations, apply the ungrounded fallback (no valid citation → "not found"), persist the message with citation ids, send resolved citations (document, version, pages) in the final event. Citations open the cited passages.
+- **Failures:** weak retrieval or no documents → abstain without an LLM call; provider outage → fallback model, then a retryable error with the question not stored; a stopped or broken stream keeps the partial answer marked incomplete and out of memory; output cap reached → answer flagged as cut short; per-user rate limit, daily question quota and one answer at a time per conversation.
 
 ### 6.4 Latency and cost levers
 

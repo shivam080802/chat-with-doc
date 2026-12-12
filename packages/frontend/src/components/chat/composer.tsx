@@ -1,28 +1,70 @@
 'use client';
 
-import { Loader2Icon, PaperclipIcon, SendIcon, XIcon } from 'lucide-react';
-import { useRef } from 'react';
+import { Loader2Icon, PaperclipIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { StatusBadge } from '@/components/documents/status-badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { ACCEPT_ATTRIBUTE } from '@/features/documents/constants';
+import { ACCEPT_ATTRIBUTE, isProcessing } from '@/features/documents/constants';
 import { useDocuments, useUploads } from '@/features/documents/hooks';
 
+const MAX_CHARS = 4000;
+
 interface ComposerProps {
-  /** Phase 4 enables sending questions. Attaching documents works now. */
-  sendDisabled?: boolean;
+  /** Sends the question; the box is cleared at once (a failed answer offers its own retry). */
+  onSend: (text: string) => void;
+  onStop: () => void;
+  /** An answer is being written: sending waits, stopping is offered. */
+  busy: boolean;
+  /** A document attached here finished uploading (the chat may add it to its scope). */
+  onUploaded?: (documentId: string) => void;
 }
 
-export function Composer({ sendDisabled = true }: ComposerProps) {
+export function Composer({ onSend, onStop, busy, onUploaded }: ComposerProps) {
   const input = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState('');
   // Attachments stay visible with their live processing status.
   const uploads = useUploads({ autoDismiss: false });
   const documents = useDocuments();
   const statusOf = (documentId?: string) =>
     documentId ? documents.data?.find((d) => d.id === documentId)?.latestVersion.status : undefined;
 
+  const reported = useRef(new Set<string>());
+  useEffect(() => {
+    for (const item of uploads.items) {
+      if (item.documentId && !reported.current.has(item.documentId)) {
+        reported.current.add(item.documentId);
+        onUploaded?.(item.documentId);
+      }
+    }
+  }, [uploads.items, onUploaded]);
+
+  const processing = uploads.items.filter((item) => {
+    const status = statusOf(item.documentId);
+    return (
+      item.state === 'uploading' || item.state === 'queued' || (status && isProcessing(status))
+    );
+  });
+
+  const trimmed = text.trim();
+  const canSend = !busy && trimmed.length > 0 && trimmed.length <= MAX_CHARS;
+
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!canSend) return;
+    onSend(trimmed);
+    setText('');
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  };
+
   return (
-    <div className="space-y-2 border-t p-3">
+    <form onSubmit={submit} className="space-y-2 border-t p-3">
       {uploads.items.length ? (
         <ul className="flex flex-wrap gap-2" aria-label="Attachments">
           {uploads.items.map((item) => {
@@ -47,6 +89,7 @@ export function Composer({ sendDisabled = true }: ComposerProps) {
                 ) : null}
                 {item.state === 'error' || item.state === 'done' ? (
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`Dismiss ${item.name}`}
@@ -59,6 +102,11 @@ export function Composer({ sendDisabled = true }: ComposerProps) {
             );
           })}
         </ul>
+      ) : null}
+      {processing.length ? (
+        <p className="text-xs text-muted-foreground">
+          Answers include an attached document once it is ready.
+        </p>
       ) : null}
       <div className="flex items-end gap-2">
         <Button
@@ -87,13 +135,22 @@ export function Composer({ sendDisabled = true }: ComposerProps) {
           aria-label="Message"
           placeholder="Ask about your documents…"
           rows={1}
-          disabled={sendDisabled}
-          className="min-h-9 resize-none"
+          value={text}
+          maxLength={MAX_CHARS}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+          className="max-h-48 min-h-9 resize-none"
         />
-        <Button type="button" size="icon" disabled={sendDisabled} aria-label="Send message">
-          <SendIcon />
-        </Button>
+        {busy ? (
+          <Button type="button" size="icon" variant="outline" aria-label="Stop" onClick={onStop}>
+            <SquareIcon />
+          </Button>
+        ) : (
+          <Button type="submit" size="icon" disabled={!canSend} aria-label="Send message">
+            <SendIcon />
+          </Button>
+        )}
       </div>
-    </div>
+    </form>
   );
 }

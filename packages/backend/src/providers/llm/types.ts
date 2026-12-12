@@ -9,19 +9,39 @@ export interface LlmRequest {
   messages: LlmMessage[];
   temperature?: number;
   maxOutputTokens?: number;
+  /** How much the model may reason before answering (models without thinking ignore it). */
+  thinking?: 'minimal' | 'low' | 'medium' | 'high';
   signal?: AbortSignal;
 }
 
-/** One streamed text delta. */
+export interface LlmUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  /** Prompt tokens served from the provider's prompt cache. */
+  cachedTokens?: number;
+}
+
+/**
+ * Why generation stopped: `stop` (natural end), `length` (output token cap), `blocked`
+ * (safety or policy filter), `other`.
+ */
+export type LlmFinishReason = 'stop' | 'length' | 'blocked' | 'other';
+
+/** One streamed text delta. The last chunk carries usage and the finish reason. */
 export interface LlmChunk {
   text: string;
+  usage?: LlmUsage;
+  finishReason?: LlmFinishReason;
+  /** The model that produced the stream (useful behind a fallback chain). */
+  model?: string;
 }
 
 export interface LlmCompletion {
   text: string;
   provider: string;
   model: string;
-  usage?: { inputTokens?: number; outputTokens?: number };
+  usage?: LlmUsage;
+  finishReason?: LlmFinishReason;
 }
 
 export interface LlmProvider {
