@@ -75,8 +75,11 @@ const schema = z.object({
   QUERY_EMBEDDING_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   QUERY_EMBEDDING_CACHE_SECONDS: z.coerce.number().int().min(0).default(86400),
 
-  // Generation (Gemini). The chat model answers; the fallback takes over on timeout/429/5xx
-  // before the first token; the fast model rewrites follow-ups and summarises long chats.
+  // Generation. With GROQ_API_KEY set, Groq answers first and the Gemini chat and fallback
+  // models take over on timeout/429/413/5xx before the first token; without it Gemini answers.
+  // The fast model (Gemini) rewrites follow-ups and summarises long chats.
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_MODEL: z.string().default('openai/gpt-oss-120b'),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_CHAT_MODEL: z.string().default('gemini-3.8-flash'),
   GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.5-flash-lite'),
