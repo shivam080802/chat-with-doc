@@ -2,10 +2,14 @@
 
 import { AlertTriangleIcon, ArrowLeftIcon } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ChunkCard } from '@/components/documents/chunk-card';
+import { DeleteDocumentButton } from '@/components/documents/delete-document-button';
 import { versionFacts } from '@/components/documents/format';
 import { OpenOriginalButton } from '@/components/documents/open-original-button';
 import { StatusBadge } from '@/components/documents/status-badge';
+import { UploadVersionButton } from '@/components/documents/upload-version-button';
+import { VersionHistory } from '@/components/documents/version-history';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { isProcessing } from '@/features/documents/constants';
@@ -14,6 +18,7 @@ import { ApiError } from '@/lib/api';
 
 /** Document metadata and its extracted content: exactly what search will see. */
 export function DocumentDetailView({ id }: { id: string }) {
+  const router = useRouter();
   const document = useDocument(id);
   const versionId = document.data?.currentVersion?.id ?? null;
   const chunks = useDocumentChunks(id, versionId);
@@ -45,6 +50,9 @@ export function DocumentDetailView({ id }: { id: string }) {
 
   const doc = document.data;
   const latest = doc.latestVersion;
+  const current = doc.currentVersion;
+  // A newer version may be processing (or have failed) while an older one still answers.
+  const pendingNewer = current && latest.id !== current.id ? latest : null;
   const items = chunks.data?.pages.flatMap((page) => page.items) ?? [];
   const total = chunks.data?.pages[0]?.total ?? 0;
 
@@ -62,14 +70,28 @@ export function DocumentDetailView({ id }: { id: string }) {
         <div className="min-w-0 space-y-1">
           <h1 className="truncate text-2xl font-semibold tracking-tight">{doc.title}</h1>
           <p className="text-sm text-muted-foreground">
-            {latest.filename} · v{latest.versionNo} · {versionFacts(latest)}
+            {(current ?? latest).filename} · v{(current ?? latest).versionNo} ·{' '}
+            {versionFacts(current ?? latest)}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <StatusBadge status={latest.status} />
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={(current ?? latest).status} />
           <OpenOriginalButton documentId={doc.id} />
+          <UploadVersionButton documentId={doc.id} />
+          <DeleteDocumentButton
+            documentId={doc.id}
+            title={doc.title}
+            onDeleted={() => router.replace('/documents')}
+          />
         </div>
       </div>
+
+      {pendingNewer && isProcessing(pendingNewer.status) ? (
+        <p className="rounded-lg border p-3 text-sm text-muted-foreground" role="status">
+          Version {pendingNewer.versionNo} is being processed. Answers keep using version{' '}
+          {current?.versionNo} until it is ready.
+        </p>
+      ) : null}
 
       {latest.error ? (
         <p
@@ -89,13 +111,16 @@ export function DocumentDetailView({ id }: { id: string }) {
         </p>
       ))}
 
+      <VersionHistory documentId={doc.id} versions={doc.versions} />
+
       <section aria-labelledby="extracted" className="space-y-3">
         <div>
           <h2 id="extracted" className="text-lg font-semibold">
             Extracted content
           </h2>
           <p className="text-sm text-muted-foreground">
-            How the document was read and split for search{total ? ` (${total} chunks)` : ''}.
+            How the current version was read and split for search
+            {total ? ` (${total} chunks)` : ''}.
           </p>
         </div>
         {!versionId ? (

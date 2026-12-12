@@ -26,11 +26,13 @@ export function ScopePicker({
   const searchable = (documents.data ?? []).filter((d) => d.currentVersion);
   const selected = new Set(value ?? []);
   const label =
-    value === null || value.length === 0
+    value === null
       ? 'All documents'
-      : value.length === 1
-        ? (searchable.find((d) => d.id === value[0])?.title ?? '1 document')
-        : `${value.length} documents`;
+      : value.length === 0
+        ? 'No documents (deleted)'
+        : value.length === 1
+          ? (searchable.find((d) => d.id === value[0])?.title ?? '1 document')
+          : `${value.length} documents`;
 
   const toggle = (id: string, checked: boolean) => {
     const next = new Set(selected);
@@ -51,7 +53,7 @@ export function ScopePicker({
       <DropdownMenuContent align="end" className="max-h-80 w-72 overflow-y-auto">
         <DropdownMenuLabel>Search in</DropdownMenuLabel>
         <DropdownMenuCheckboxItem
-          checked={value === null || value.length === 0}
+          checked={value === null}
           onCheckedChange={() => onChange(null)}
           onSelect={(event) => event.preventDefault()}
         >

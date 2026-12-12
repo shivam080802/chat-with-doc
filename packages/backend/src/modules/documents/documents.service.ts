@@ -71,6 +71,8 @@ export interface DocumentsServiceDeps {
   storage: () => FileStorage;
   redis: () => Redis;
   enqueueIngestion: (versionId: string) => Promise<void>;
+  /** Removes stored files after a delete has committed (retried by the worker). */
+  enqueueFileCleanup: (documentId: string, storageKeys: string[]) => Promise<void>;
 }
 
 const PROCESSING: VersionStatus[] = ['uploaded', 'parsing', 'embedding'];
@@ -145,7 +147,10 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
      * Quotas and the upload rate, checked before a byte is stored. Counts can race by one
      * upload under concurrency, which is acceptable for limits of this kind.
      */
-    async beforeUpload(userId: string): Promise<void> {
+    async beforeUpload(userId: string, documentId: string | null = null): Promise<void> {
+      // A new version needs an existing document of this user: 404 before any byte is stored.
+      if (documentId) await ownDocument(userId, documentId);
+
       try {
         const key = `rl:upload:user:${userId}`;
         const redis = deps.redis();
@@ -161,7 +166,7 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
         );
       }
 
-      const docCount = await documents().countBy({ userId });
+      const docCount = documentId ? 0 : await documents().countBy({ userId });
       if (docCount >= env.MAX_DOCUMENTS_PER_USER) {
         throw new AppError(
           'QUOTA_EXCEEDED',
@@ -191,41 +196,86 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
     },
 
     /**
-     * Records a stored upload as a new document (version 1) and queues its ingestion. The
-     * same file uploaded again by the same user is a 409 pointing at the existing document.
+     * Records a stored upload and queues its ingestion. It becomes a new version of
+     * `documentId` when given, or of the user's document whose latest file has the same name
+     * (PRD: re-uploading creates a new version); otherwise a new document. The new version
+     * becomes current only once it is processed. The same file uploaded again is a 409
+     * pointing at the document that has it.
      */
     async createFromUpload(
       userId: string,
       upload: StoredUpload,
-      title?: string,
+      options: { title?: string; documentId?: string } = {},
     ): Promise<DocumentDto> {
+      const discard = () =>
+        deps
+          .storage()
+          .delete(upload.storageKey)
+          .catch(() => undefined);
+
       const existing = await versions().findOne({
         where: { userId, sha256: upload.sha256 },
         order: { createdAt: 'ASC' },
       });
       if (existing) {
-        await deps
-          .storage()
-          .delete(upload.storageKey)
-          .catch(() => undefined);
-        throw new AppError('DUPLICATE_DOCUMENT', 409, 'You have already uploaded this file.', {
-          documentId: existing.documentId,
-        });
+        await discard();
+        const same = options.documentId === existing.documentId;
+        throw new AppError(
+          'DUPLICATE_DOCUMENT',
+          409,
+          same
+            ? 'This file is the same as a version you already uploaded.'
+            : 'You have already uploaded this file.',
+          { documentId: existing.documentId },
+        );
+      }
+
+      let targetId: string | null = null;
+      if (options.documentId) {
+        targetId = (await ownDocument(userId, options.documentId)).id;
+      } else {
+        const rows = (await dataSource.query(
+          `SELECT v.document_id FROM document_versions v
+            WHERE v.user_id = $1 AND lower(v.filename) = lower($2)
+            ORDER BY v.created_at DESC LIMIT 1`,
+          [userId, upload.originalname.slice(0, 255)],
+        )) as { document_id: string }[];
+        targetId = rows[0]?.document_id ?? null;
       }
 
       const { doc, version } = await dataSource.transaction(async (tx) => {
-        const doc = await tx.save(
-          tx.create(Document, {
+        let doc: Document;
+        let versionNo = 1;
+        if (targetId) {
+          // Row lock: concurrent uploads to one document get distinct version numbers.
+          await tx.query('SELECT id FROM documents WHERE id = $1 AND user_id = $2 FOR UPDATE', [
+            targetId,
             userId,
-            title: title?.trim() || titleFromFilename(upload.originalname),
-          }),
-        );
+          ]);
+          const locked = await tx.getRepository(Document).findOneBy({ id: targetId, userId });
+          if (!locked) throw new NotFoundError('Document not found');
+          const [{ max }] = (await tx.query(
+            'SELECT COALESCE(MAX(version_no), 0)::int AS max FROM document_versions WHERE document_id = $1 AND user_id = $2',
+            [targetId, userId],
+          )) as [{ max: number }];
+          versionNo = max + 1;
+          if (options.title?.trim()) locked.title = options.title.trim();
+          locked.updatedAt = new Date();
+          doc = await tx.save(locked);
+        } else {
+          doc = await tx.save(
+            tx.create(Document, {
+              userId,
+              title: options.title?.trim() || titleFromFilename(upload.originalname),
+            }),
+          );
+        }
         const version = await tx.save(
           tx.create(DocumentVersion, {
             id: upload.versionId,
             documentId: doc.id,
             userId,
-            versionNo: 1,
+            versionNo,
             filename: upload.originalname.slice(0, 255),
             mime: upload.detectedMime,
             format: upload.format,
@@ -243,12 +293,10 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
       try {
         await deps.enqueueIngestion(version.id);
       } catch (err) {
-        // Without a queued job the document would wait forever: undo and report.
-        await documents().delete({ id: doc.id, userId });
-        await deps
-          .storage()
-          .delete(upload.storageKey)
-          .catch(() => undefined);
+        // Without a queued job the version would wait forever: undo and report.
+        if (version.versionNo === 1) await documents().delete({ id: doc.id, userId });
+        else await versions().delete({ id: version.id, userId });
+        await discard();
         logger.error(
           { err: err instanceof Error ? err.message : 'unknown' },
           'could not queue ingestion',
@@ -260,10 +308,65 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
         );
       }
       logger.info(
-        { documentId: doc.id, versionId: version.id, format: upload.format, size: upload.size },
+        {
+          documentId: doc.id,
+          versionId: version.id,
+          versionNo: version.versionNo,
+          format: upload.format,
+          size: upload.size,
+        },
         'document uploaded',
       );
-      return toDto(doc, [version]);
+      return toDto(doc, await versionsOf(userId, [doc.id]));
+    },
+
+    /**
+     * Deletes a document permanently (PRD rule 6): one transaction removes the document, all
+     * versions and chunks (with their embeddings, by cascade) and its place in conversation
+     * scopes; the stored files are removed after commit by a retried job. Answers that cited
+     * it keep only ids, which now resolve to "source removed".
+     */
+    async remove(userId: string, documentId: string): Promise<void> {
+      if (!UUID.test(documentId)) throw new NotFoundError('Document not found');
+      const keys = await dataSource.transaction(async (tx) => {
+        const locked = (await tx.query(
+          'SELECT id FROM documents WHERE id = $1 AND user_id = $2 FOR UPDATE',
+          [documentId, userId],
+        )) as { id: string }[];
+        if (locked.length === 0) throw new NotFoundError('Document not found');
+        const rows = (await tx.query(
+          'SELECT storage_key FROM document_versions WHERE document_id = $1 AND user_id = $2',
+          [documentId, userId],
+        )) as { storage_key: string }[];
+        // A conversation limited to this document keeps an empty scope (it does not silently
+        // widen to every document).
+        await tx.query(
+          `UPDATE conversations SET document_ids = array_remove(document_ids, $1::uuid)
+            WHERE user_id = $2 AND $1::uuid = ANY(document_ids)`,
+          [documentId, userId],
+        );
+        await tx.query('DELETE FROM documents WHERE id = $1 AND user_id = $2', [
+          documentId,
+          userId,
+        ]);
+        return rows.map((r) => r.storage_key);
+      });
+
+      try {
+        await deps.enqueueFileCleanup(documentId, keys);
+      } catch (err) {
+        // The rows are gone; the objects are unreachable (private bucket, no rows point at
+        // them) until a cleanup runs. Logged with ids only.
+        logger.error(
+          {
+            documentId,
+            files: keys.length,
+            err: err instanceof Error ? err.message : 'unknown',
+          },
+          'could not queue file cleanup after delete',
+        );
+      }
+      logger.info({ documentId, files: keys.length }, 'document deleted');
     },
 
     async list(userId: string): Promise<DocumentDto[]> {
@@ -334,11 +437,16 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
       };
     },
 
-    /** Short-lived signed URL for the original file (current version, else the newest). */
-    async fileUrl(userId: string, documentId: string): Promise<string> {
+    /**
+     * Short-lived signed URL for an original file: the given version, else the current one,
+     * else the newest.
+     */
+    async fileUrl(userId: string, documentId: string, versionId?: string): Promise<string> {
       const doc = await ownDocument(userId, documentId);
       const vs = await versionsOf(userId, [doc.id]);
-      const version = vs.find((v) => v.id === doc.currentVersionId) ?? vs[0];
+      const version = versionId
+        ? vs.find((v) => v.id === versionId)
+        : (vs.find((v) => v.id === doc.currentVersionId) ?? vs[0]);
       if (!version) throw new NotFoundError('Document not found');
       return deps.storage().signedUrl(version.storageKey, {
         expiresInSeconds: SIGNED_URL_SECONDS,

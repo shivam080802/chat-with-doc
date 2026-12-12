@@ -5,12 +5,14 @@ import {
   createQueue,
   JOB_NAMES,
   QUEUE_NAMES,
+  type DeleteFilesPayload,
   type IngestVersionPayload,
   type PasswordResetEmailPayload,
 } from './queues.js';
 
 let emailQueue: Queue | undefined;
 let ingestionQueue: Queue | undefined;
+let fileCleanupQueue: Queue | undefined;
 
 function getEmailQueue(): Queue {
   emailQueue ??= createQueue(QUEUE_NAMES.email, { failFast: true });
@@ -37,9 +39,25 @@ export async function enqueueIngestion(versionId: string): Promise<void> {
   await ingestionQueue.add(JOB_NAMES.ingestVersion, payload, { jobId: versionId });
 }
 
+/**
+ * Queues removal of a deleted document's stored files. Deleting an object that is already
+ * gone succeeds, so retries are safe; many attempts with backoff ride out storage outages.
+ */
+export async function enqueueFileCleanup(documentId: string, storageKeys: string[]): Promise<void> {
+  if (storageKeys.length === 0) return;
+  fileCleanupQueue ??= createQueue(QUEUE_NAMES.fileCleanup, { failFast: true });
+  const payload: DeleteFilesPayload = { documentId, storageKeys };
+  await fileCleanupQueue.add(JOB_NAMES.deleteFiles, payload, {
+    jobId: `delete-${documentId}`,
+    attempts: 12,
+    backoff: { type: 'exponential', delay: 5_000 },
+  });
+}
+
 export async function closeQueues(): Promise<void> {
-  const queues = [emailQueue, ingestionQueue];
+  const queues = [emailQueue, ingestionQueue, fileCleanupQueue];
   emailQueue = undefined;
   ingestionQueue = undefined;
+  fileCleanupQueue = undefined;
   await Promise.all(queues.map((q) => q?.close()));
 }

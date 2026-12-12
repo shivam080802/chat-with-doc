@@ -17,7 +17,11 @@ import {
 import { HealthController } from './modules/health/health.controller.js';
 import { createHealthService, type ReadinessChecks } from './modules/health/health.service.js';
 import { getRedis } from './queue/connection.js';
-import { enqueueIngestion, queuedPasswordResetMailer } from './queue/producers.js';
+import {
+  enqueueFileCleanup,
+  enqueueIngestion,
+  queuedPasswordResetMailer,
+} from './queue/producers.js';
 import {
   getChatLlm,
   getEmbeddingProvider,
@@ -35,6 +39,7 @@ export interface AppDeps {
   /** Resolved on first use, so the API boots without storage keys (uploads then answer 503). */
   storage: () => FileStorage;
   enqueueIngestion: (versionId: string) => Promise<void>;
+  enqueueFileCleanup: (documentId: string, storageKeys: string[]) => Promise<void>;
   /** Resolved on first use; without a key, retrieval runs keyword-only. */
   embedder: () => EmbeddingProvider;
   /** Answer and fast models, resolved on first use (answers then 503 without a key). */
@@ -47,6 +52,7 @@ export function defaultDeps(): AppDeps {
     passwordResetMailer: queuedPasswordResetMailer,
     storage: getFileStorage,
     enqueueIngestion,
+    enqueueFileCleanup,
     embedder: getEmbeddingProvider,
     chatLlm: getChatLlm,
     fastLlm: getFastLlm,
@@ -83,6 +89,7 @@ export function buildServices(deps: AppDeps): AppServices {
       storage: deps.storage,
       redis: getRedis,
       enqueueIngestion: deps.enqueueIngestion,
+      enqueueFileCleanup: deps.enqueueFileCleanup,
     }),
     retrieval,
     chat: createChatService({

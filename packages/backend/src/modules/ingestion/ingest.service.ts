@@ -98,7 +98,7 @@ export function createIngestionService(deps: IngestionDeps): IngestionService {
         batchSize: env.EMBEDDING_BATCH_SIZE,
       });
       await insertChunks(dataSource.manager, { ...scope, embeddingModel: embedder.model }, chunks);
-      await publishVersion(dataSource.manager, {
+      const published = await publishVersion(dataSource.manager, {
         ...scope,
         chunkCount: chunks.length,
         pageCount: parsed.pageCount ?? null,
@@ -117,6 +117,7 @@ export function createIngestionService(deps: IngestionDeps): IngestionService {
           reused,
           embedded,
           warnings: parsed.warnings.map((w) => w.code),
+          published,
           parseMs: Math.round(parsedMs),
           totalMs: Math.round(performance.now() - started),
         },

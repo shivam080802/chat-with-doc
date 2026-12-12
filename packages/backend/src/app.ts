@@ -52,7 +52,7 @@ export function createApp(deps: AppDeps = defaultDeps(), options: AppOptions = {
     multer: createUploadMulter({
       storage: deps.storage,
       maxBytes: env.MAX_UPLOAD_MB * 1024 * 1024,
-      beforeUpload: (userId) => services.documents.beforeUpload(userId),
+      beforeUpload: (userId, documentId) => services.documents.beforeUpload(userId, documentId),
     }),
   });
 

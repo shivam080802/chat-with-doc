@@ -23,7 +23,8 @@ export interface UploadStorageDeps {
   storage: () => FileStorage;
   maxBytes: number;
   /** Quotas and the per-user upload rate, checked before the first byte is stored. */
-  beforeUpload: (userId: string) => Promise<void>;
+  /** Quotas and rate; `documentId` is set when uploading a new version of that document. */
+  beforeUpload: (userId: string, documentId: string | null) => Promise<void>;
 }
 
 const unsupported = (message: string) => new AppError('UNSUPPORTED_FILE_TYPE', 415, message);
@@ -91,7 +92,9 @@ export function createUploadStorage(deps: UploadStorageDeps): multer.StorageEngi
         if (!userId) throw new AppError('UNAUTHORIZED', 401, 'Authentication required');
         const early = checkExtension(file.originalname);
         if (early && !early.ok) throw unsupported(early.message);
-        await deps.beforeUpload(userId);
+        // `POST /documents/{documentId}/versions` targets an existing document.
+        const target = (req.params as { documentId?: string } | undefined)?.documentId;
+        await deps.beforeUpload(userId, typeof target === 'string' ? target : null);
 
         const versionId = randomUUID();
         const storageKey = `${userId}/${versionId}`;

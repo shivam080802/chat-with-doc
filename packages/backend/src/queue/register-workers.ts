@@ -1,10 +1,12 @@
 import { Worker } from 'bullmq';
 import { env } from '../config/env.js';
 import type { EmailSender } from '../providers/email/types.js';
+import type { FileStorage } from '../providers/storage/types.js';
 import { logger } from '../lib/logger.js';
 import type { IngestionService } from '../modules/ingestion/ingest.service.js';
 import { bullConnectionOptions } from './connection.js';
 import { createEmailProcessor } from './processors/email.processor.js';
+import { createFileCleanupProcessor } from './processors/file-cleanup.processor.js';
 import { createIngestionProcessor } from './processors/ingestion.processor.js';
 import { systemProcessor } from './processors/system.processor.js';
 import { QUEUE_NAMES } from './queues.js';
@@ -12,10 +14,11 @@ import { QUEUE_NAMES } from './queues.js';
 export interface WorkerDeps {
   emailSender: EmailSender;
   ingestion: IngestionService;
+  storage: () => FileStorage;
 }
 
-/** One entry per queue. The versions-and-delete phase adds the `file-cleanup` processor here. */
-export function registerWorkers({ emailSender, ingestion }: WorkerDeps): Worker[] {
+/** One entry per queue. */
+export function registerWorkers({ emailSender, ingestion, storage }: WorkerDeps): Worker[] {
   const workers = [
     new Worker(QUEUE_NAMES.system, systemProcessor, {
       connection: bullConnectionOptions(),
@@ -30,6 +33,10 @@ export function registerWorkers({ emailSender, ingestion }: WorkerDeps): Worker[
       connection: bullConnectionOptions(),
       concurrency: env.INGESTION_CONCURRENCY,
       lockDuration: 120_000,
+    }),
+    new Worker(QUEUE_NAMES.fileCleanup, createFileCleanupProcessor(storage), {
+      connection: bullConnectionOptions(),
+      concurrency: 2,
     }),
   ];
 

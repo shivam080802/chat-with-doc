@@ -33,11 +33,18 @@ export const JOB_NAMES = {
   passwordResetEmail: 'password-reset',
   authCleanup: 'auth-cleanup',
   ingestVersion: 'ingest-version',
+  deleteFiles: 'delete-files',
 } as const;
 
 /** Ids only: the file stays in storage and the text never travels through Redis. */
 export interface IngestVersionPayload {
   versionId: string;
+}
+
+/** Storage keys (`{userId}/{versionId}`) of a deleted document: ids only. */
+export interface DeleteFilesPayload {
+  documentId: string;
+  storageKeys: string[];
 }
 
 /**

@@ -1,10 +1,12 @@
 'use client';
 
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { documentsApi } from '@/features/documents/api';
 import { checkFile, isProcessing } from '@/features/documents/constants';
 import { ApiError } from '@/lib/api';
+import type { DocumentSummary } from '@/lib/types';
 
 export const documentsKey = ['documents'] as const;
 export const documentKey = (id: string) => ['documents', id] as const;
@@ -61,7 +63,14 @@ const DONE_VISIBLE_MS = 4_000;
  * at once) with per-file progress. Finished uploads refresh the document list; with
  * `autoDismiss` they disappear after a moment. Failures stay until dismissed.
  */
-export function useUploads({ autoDismiss = true }: { autoDismiss?: boolean } = {}) {
+export function useUploads({
+  autoDismiss = true,
+  documentId,
+}: {
+  autoDismiss?: boolean;
+  /** Upload new versions of this document instead of new documents. */
+  documentId?: string;
+} = {}) {
   const queryClient = useQueryClient();
   const [items, setItems] = useState<UploadItem[]>([]);
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -100,8 +109,21 @@ export function useUploads({ autoDismiss = true }: { autoDismiss?: boolean } = {
         chain.current = chain.current.then(async () => {
           update(key, { state: 'uploading' });
           try {
-            const doc = await documentsApi.upload(file, (progress) => update(key, { progress }));
+            const doc = await documentsApi.upload(
+              file,
+              (progress) => update(key, { progress }),
+              undefined,
+              documentId,
+            );
             update(key, { state: 'done', progress: 1, documentId: doc.id });
+            const versionNo = doc.latestVersion.versionNo;
+            if (versionNo > 1) {
+              // A new version replaces the current one for answers once it is processed.
+              toast.success(`Uploaded as version ${versionNo} of “${doc.title}”`, {
+                description: 'It is used for answers as soon as it is processed.',
+              });
+            }
+            void queryClient.invalidateQueries({ queryKey: documentKey(doc.id) });
             if (autoDismiss) timers.current.push(setTimeout(() => dismiss(key), DONE_VISIBLE_MS));
           } catch (error) {
             const apiError = error instanceof ApiError ? error : null;
@@ -117,8 +139,24 @@ export function useUploads({ autoDismiss = true }: { autoDismiss?: boolean } = {
         });
       }
     },
-    [autoDismiss, dismiss, queryClient, update],
+    [autoDismiss, dismiss, documentId, queryClient, update],
   );
 
   return { items, add, dismiss };
+}
+
+/** Deletes a document permanently and forgets everything cached about it. */
+export function useDeleteDocument() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: documentsApi.remove,
+    onSuccess: (_, id) => {
+      queryClient.setQueryData<DocumentSummary[]>(documentsKey, (list) =>
+        list?.filter((d) => d.id !== id),
+      );
+      queryClient.removeQueries({ queryKey: documentKey(id) });
+      // Conversation scopes and citations that pointed at it have changed.
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
 }

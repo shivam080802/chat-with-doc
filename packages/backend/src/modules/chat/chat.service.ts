@@ -45,6 +45,26 @@ const LOCK_MS = 180_000;
 const NO_DOCUMENTS_ANSWER =
   "You don't have any processed documents to search yet. Upload a document and ask again once it is ready.";
 const BLOCKED_ANSWER = "I can't answer this question from your documents.";
+const SCOPE_EMPTY_ANSWER =
+  'The documents this conversation was limited to have been deleted. Choose documents to search, or search all of them.';
+
+/** Retrieval result for a conversation whose scoped documents were all deleted. */
+const EMPTY_RETRIEVAL: RetrievalResult = {
+  sufficient: false,
+  bestSimilarity: null,
+  degraded: false,
+  results: [],
+  context: { blocks: [], tokenCount: 0, omitted: 0 },
+  stats: {
+    vectorHits: 0,
+    keywordHits: 0,
+    fusedCandidates: 0,
+    duplicatesRemoved: 0,
+    embeddingCached: false,
+    reranker: 'none',
+  },
+  timingsMs: {},
+};
 
 // ---------- DTOs ----------
 
@@ -627,11 +647,16 @@ export function createChatService(deps: ChatDeps) {
         // Retrieval (parallel inside: keyword ‖ embedding, then vector ‖ similarity).
         sink.send({ type: 'status', stage: 'searching' });
         const t1 = performance.now();
-        const retrieval = await deps.retrieval.search({
-          userId,
-          query: standalone ?? question,
-          documentIds: conversation.documentIds ?? undefined,
-        });
+        // An empty scope (its documents were deleted) searches nothing, not everything.
+        const scopeEmpty =
+          conversation.documentIds !== null && conversation.documentIds.length === 0;
+        const retrieval = scopeEmpty
+          ? EMPTY_RETRIEVAL
+          : await deps.retrieval.search({
+              userId,
+              query: standalone ?? question,
+              documentIds: conversation.documentIds ?? undefined,
+            });
         timings.retrieval = round(performance.now() - t1);
         sink.signal.throwIfAborted();
 
@@ -798,6 +823,9 @@ export function createChatService(deps: ChatDeps) {
     retrieval: RetrievalResult,
   ) {
     if (retrieval.results.length > 0) return NOT_FOUND_ANSWER;
+    if (conversation.documentIds !== null && conversation.documentIds.length === 0) {
+      return SCOPE_EMPTY_ANSWER;
+    }
     const [{ exists }] = (await deps.dataSource.query(
       `SELECT EXISTS (
          SELECT 1 FROM chunks

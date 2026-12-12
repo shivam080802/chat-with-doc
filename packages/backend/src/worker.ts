@@ -17,6 +17,7 @@ async function main(): Promise<void> {
       storage: getFileStorage,
       embedder: getEmbeddingProvider,
     }),
+    storage: getFileStorage,
   });
 
   // Idempotent: the scheduler id makes repeated boots update one schedule instead of adding more.

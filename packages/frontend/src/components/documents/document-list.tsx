@@ -2,6 +2,7 @@
 
 import { AlertTriangleIcon, FileTextIcon } from 'lucide-react';
 import Link from 'next/link';
+import { DeleteDocumentButton } from '@/components/documents/delete-document-button';
 import { StatusBadge } from '@/components/documents/status-badge';
 import { versionFacts } from '@/components/documents/format';
 import type { DocumentSummary } from '@/lib/types';
@@ -49,7 +50,10 @@ export function DocumentList({ documents }: { documents: DocumentSummary[] }) {
                 </p>
               ))}
             </div>
-            <StatusBadge status={latest.status} />
+            <div className="flex shrink-0 items-center gap-1">
+              <StatusBadge status={latest.status} />
+              <DeleteDocumentButton documentId={doc.id} title={doc.title} compact />
+            </div>
           </li>
         );
       })}

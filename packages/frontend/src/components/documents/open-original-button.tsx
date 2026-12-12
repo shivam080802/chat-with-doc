@@ -8,14 +8,23 @@ import { documentsApi } from '@/features/documents/api';
 import { ApiError } from '@/lib/api';
 
 /** Fetches a short-lived signed link and opens the original file in a new tab. */
-export function OpenOriginalButton({ documentId }: { documentId: string }) {
+export function OpenOriginalButton({
+  documentId,
+  versionId,
+  label = 'Open original',
+}: {
+  documentId: string;
+  /** A specific version's file; the current one when omitted. */
+  versionId?: string;
+  label?: string;
+}) {
   const [busy, setBusy] = useState(false);
   const open = async () => {
     // Open the tab synchronously (popup blockers), then point it at the signed URL.
     const tab = window.open('', '_blank');
     setBusy(true);
     try {
-      const url = await documentsApi.fileUrl(documentId);
+      const url = await documentsApi.fileUrl(documentId, versionId);
       if (tab) {
         tab.opener = null;
         tab.location.href = url;
@@ -32,7 +41,7 @@ export function OpenOriginalButton({ documentId }: { documentId: string }) {
   return (
     <Button variant="outline" size="sm" onClick={open} disabled={busy}>
       <ExternalLinkIcon />
-      Open original
+      {label}
     </Button>
   );
 }
