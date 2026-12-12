@@ -32,8 +32,18 @@ export function createApp(deps: AppDeps = defaultDeps(), options: AppOptions = {
   app.use(
     pinoHttp({
       logger,
-      // pino-http brings its own error serializer unless given one.
-      serializers: { err: serializeError },
+      // pino-http brings its own error serializer unless given one. Request and response lines
+      // keep only what is needed to follow a request: no headers (they carry client IPs, the
+      // auth forwarder's secret and noisy security headers) and no query values beyond the URL.
+      serializers: {
+        err: serializeError,
+        req: (req: { id?: unknown; method?: string; url?: string }) => ({
+          id: req.id,
+          method: req.method,
+          url: req.url,
+        }),
+        res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode }),
+      },
       genReqId: (req) => (req as Request).id,
       autoLogging: { ignore: (req) => req.url === '/health' },
     }),
