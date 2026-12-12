@@ -13,6 +13,9 @@ const schema = z.object({
   API_DOCS_ENABLED: z.stringbool().optional(),
   // Number of reverse-proxy hops in front of the API; needed for correct client IPs (rate limits).
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  // Shared with the web app's /auth/* forwarder, which sends it with the real client IP
+  // (see middleware/rate-limit.ts). Unset: auth limits key on the forwarder's address.
+  AUTH_PROXY_SECRET: z.string().min(32).optional(),
 
   DATABASE_URL: z.string().min(1),
   // Connections per process. One answer uses up to three at once (parallel searches).
@@ -107,6 +110,7 @@ const schemaWithRules = schema.superRefine((value, ctx) => {
       : (['SMTP_USER', 'SMTP_PASS'] as const);
   for (const key of [
     ...emailKeys,
+    'AUTH_PROXY_SECRET',
     'R2_ACCOUNT_ID',
     'R2_ACCESS_KEY_ID',
     'R2_SECRET_ACCESS_KEY',

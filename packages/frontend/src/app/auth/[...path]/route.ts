@@ -1,4 +1,5 @@
 import { env } from '@/lib/env';
+import { serverEnv } from '@/lib/server-env';
 
 /**
  * Same-origin entry for the API's `/auth/*` endpoints (signup, login, refresh, logout,
@@ -28,9 +29,19 @@ const REQUEST_HEADERS = [
   'origin',
   'user-agent',
   'x-request-id',
-  // The client address chain, so the API's per-IP limits see the user rather than this server.
-  'x-forwarded-for',
 ];
+
+/**
+ * The browser's IP as set by the edge in front of this server (Cloudflare on Render), which
+ * overwrites any value a client sends. Absent locally, where the API sees the client directly.
+ */
+function clientIp(request: Request): string | null {
+  return (
+    request.headers.get('cf-connecting-ip')?.trim() ||
+    request.headers.get('true-client-ip')?.trim() ||
+    null
+  );
+}
 
 /** What the browser needs from the API's response (cookies are copied separately). */
 const RESPONSE_HEADERS = [
@@ -58,6 +69,13 @@ async function forward(
   for (const name of REQUEST_HEADERS) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
+  }
+  // Without this every user would share this server's IP in the API's per-IP limits. The API
+  // trusts the IP only together with the shared secret.
+  const ip = clientIp(request);
+  if (ip && serverEnv.authProxySecret) {
+    headers.set('x-auth-proxy-client-ip', ip);
+    headers.set('x-auth-proxy-secret', serverEnv.authProxySecret);
   }
 
   let body: ArrayBuffer | undefined;
