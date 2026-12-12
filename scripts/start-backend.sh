@@ -9,15 +9,22 @@
 #    whole service instead of running half of it.
 # 4. Forwards SIGTERM/SIGINT to both, so each drains gracefully (in-flight requests, streams
 #    and jobs) before the container stops.
+#
+# NODE_HEAP_MB (optional) caps each Node process's heap, e.g. 160 on a 512 MB instance. It is
+# applied here rather than through NODE_OPTIONS, because hosts that share variables between
+# build and runtime would also cap the build (TypeScript, tsoa) and make it run out of memory.
 set -uo pipefail
 
 cd "$(dirname "$0")/../packages/backend"
 
-node dist/database/migrate.js run || exit 1
+heap=()
+if [ -n "${NODE_HEAP_MB:-}" ]; then heap=("--max-old-space-size=${NODE_HEAP_MB}"); fi
 
-node dist/server.js &
+node ${heap[@]+"${heap[@]}"} dist/database/migrate.js run || exit 1
+
+node ${heap[@]+"${heap[@]}"} dist/server.js &
 api=$!
-node dist/worker.js &
+node ${heap[@]+"${heap[@]}"} dist/worker.js &
 worker=$!
 
 stopping=0
