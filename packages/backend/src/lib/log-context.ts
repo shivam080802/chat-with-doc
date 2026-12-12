@@ -13,6 +13,11 @@ export function withLogContext<T>(context: LogContext, fn: () => T): T {
   return storage.run({ ...storage.getStore(), ...context }, fn);
 }
 
+/**
+ * A copy, never the stored object: pino merges each line's fields into its mixin's result, so
+ * returning the store would let one line's fields (e.g. pino-http's raw `res`) leak into every
+ * later line of the same request or job.
+ */
 export function currentLogContext(): LogContext {
-  return storage.getStore() ?? {};
+  return { ...storage.getStore() };
 }

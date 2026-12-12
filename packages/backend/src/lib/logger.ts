@@ -22,9 +22,24 @@ export function serializeError(err: unknown): unknown {
   return out;
 }
 
+/**
+ * Request and response fields keep only what is needed to follow a request: no headers (client
+ * IPs, the auth forwarder's secret), bodies or sockets. Used by the base logger too, so a raw
+ * `req`/`res` passed to any log line is reduced the same way.
+ */
+export const logSerializers = {
+  err: serializeError,
+  req: (req: { id?: unknown; method?: string; url?: string }) => ({
+    id: req.id,
+    method: req.method,
+    url: req.url,
+  }),
+  res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode }),
+};
+
 export const logger = pino({
   level: env.LOG_LEVEL,
-  serializers: { err: serializeError },
+  serializers: logSerializers,
   // Request or job ids of the current async context (see log-context.ts).
   mixin: () => currentLogContext(),
   redact: {

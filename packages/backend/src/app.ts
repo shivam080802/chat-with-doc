@@ -7,7 +7,7 @@ import { env } from './config/env.js';
 import { buildContainer, buildServices, defaultDeps, type AppDeps } from './container.js';
 import { createDocsRouter } from './docs.js';
 import { RegisterRoutes } from './generated/routes.js';
-import { logger, serializeError } from './lib/logger.js';
+import { logger, logSerializers } from './lib/logger.js';
 import { createUploadMulter } from './modules/documents/upload-storage.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { notFound } from './middleware/not-found.js';
@@ -32,18 +32,8 @@ export function createApp(deps: AppDeps = defaultDeps(), options: AppOptions = {
   app.use(
     pinoHttp({
       logger,
-      // pino-http brings its own error serializer unless given one. Request and response lines
-      // keep only what is needed to follow a request: no headers (they carry client IPs, the
-      // auth forwarder's secret and noisy security headers) and no query values beyond the URL.
-      serializers: {
-        err: serializeError,
-        req: (req: { id?: unknown; method?: string; url?: string }) => ({
-          id: req.id,
-          method: req.method,
-          url: req.url,
-        }),
-        res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode }),
-      },
+      // pino-http brings its own (full) serializers unless given ours.
+      serializers: logSerializers,
       genReqId: (req) => (req as Request).id,
       autoLogging: { ignore: (req) => req.url === '/health' },
     }),

@@ -12,3 +12,8 @@ export interface EmailMessage {
 export interface EmailSender {
   send(message: EmailMessage): Promise<void>;
 }
+
+/** The provider refused the message for a reason a retry cannot fix (bad sender, bad key). */
+export class EmailRejectedError extends Error {
+  override readonly name = 'EmailRejectedError';
+}
