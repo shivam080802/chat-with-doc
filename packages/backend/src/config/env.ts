@@ -32,7 +32,10 @@ const schema = z.object({
   // Public URL of the web app; used to build links in emails.
   APP_URL: z.string().url().default('http://localhost:3000'),
 
-  // Outgoing email (Gmail SMTP + an App Password). Required in production.
+  // Outgoing email. `smtp` (Gmail + an App Password) or `brevo` (HTTPS API, for hosts that
+  // block SMTP ports). The chosen provider's settings are required in production.
+  EMAIL_PROVIDER: z.enum(['smtp', 'brevo']).default('smtp'),
+  BREVO_API_KEY: z.string().optional(),
   SMTP_HOST: z.string().default('smtp.gmail.com'),
   SMTP_PORT: z.coerce.number().int().positive().default(465),
   SMTP_USER: z.string().optional(),
@@ -98,9 +101,12 @@ const schemaWithRules = schema.superRefine((value, ctx) => {
       message: 'Replace the placeholder secret',
     });
   }
+  const emailKeys =
+    value.EMAIL_PROVIDER === 'brevo'
+      ? (['BREVO_API_KEY', 'MAIL_FROM'] as const)
+      : (['SMTP_USER', 'SMTP_PASS'] as const);
   for (const key of [
-    'SMTP_USER',
-    'SMTP_PASS',
+    ...emailKeys,
     'R2_ACCOUNT_ID',
     'R2_ACCESS_KEY_ID',
     'R2_SECRET_ACCESS_KEY',

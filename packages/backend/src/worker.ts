@@ -1,7 +1,7 @@
 import { dataSource } from './database/data-source.js';
 import { exitOnFatalErrors, logger } from './lib/logger.js';
 import { createIngestionService } from './modules/ingestion/ingest.service.js';
-import { createEmailSender } from './providers/email/smtp.js';
+import { createEmailSender } from './providers/email/index.js';
 import { getEmbeddingProvider, getFileStorage } from './providers/factory.js';
 import { createQueue, JOB_NAMES, QUEUE_NAMES } from './queue/queues.js';
 import { registerWorkers } from './queue/register-workers.js';
