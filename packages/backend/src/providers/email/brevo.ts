@@ -5,7 +5,7 @@ const TIMEOUT_MS = 15_000;
 
 /**
  * Brevo's transactional email API over HTTPS. For hosts that block outbound SMTP ports (e.g.
- * free Render web services). The sender address must be verified in Brevo (Senders, Domains
+ * Render web services). The sender address must be verified in Brevo (Senders, Domains
  * & Dedicated IPs); a single verified address works without owning a domain.
  */
 export class BrevoEmailSender implements EmailSender {

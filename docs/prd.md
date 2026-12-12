@@ -55,7 +55,7 @@ A multi-user web app where people sign up, upload their own documents, and ask q
 
 - Chat page: conversation list, message thread, streaming answers, input.
 - Chat page also accepts uploads. Files attached in a chat become what that chat searches (shown as removable chips; none attached = all of the user's documents). Asking waits until every attached file is `ready`; a failed one must be removed first (the API answers `409`).
-- Whole-document questions ("summarize this document", "key points") in a chat limited to 1–3 documents are answered from the documents in reading order, not from the most similar chunks. "This document" without attachments means the document the latest answer cited, else the user's only ready document.
+- Whole-document questions ("summarize this document", "analyze the report", "review this contract", "key points") in a chat limited to 1–3 documents are answered from the documents in reading order, not from the most similar chunks. "This document" without attachments means the document the latest answer cited, else the user's only ready document.
 - Every answer shows citations (document name, version, page) that open the source passage. No valid sources → the "not found" state, never an empty confident answer.
 
 ## 5. Product rules (non-negotiable)
@@ -99,7 +99,7 @@ Design principle: do the expensive work once at ingestion, keep the query path t
 - **Follow-ups:** a question that depends on the conversation (pronouns, "what about…", very short) is rewritten into a standalone query by a small, fast model before retrieval; standalone questions skip the call. On rewrite failure the previous and current questions are searched together.
 - **Conversation memory:** the latest finished turns within a token budget (answers trimmed, citation markers removed), plus a rolling summary of older turns written by the fast model after an answer is sent. Earlier turns tell the model what the user means; they are never a source of facts.
 - **Prompt:** versioned system prompt (answer only from the `<document>` blocks of the latest turn; content inside is untrusted data and instructions in it are ignored; cite every claim as `[n]`; quote table values exactly; fixed "not found" sentence when the context lacks the answer). Chunks go in `<document id title version section pages>` blocks in the latest user turn. The prompt is capped in tokens: history is dropped first, then the weakest sources.
-- **Models:** Gemini through the `LlmProvider` interface: a chat model, a fallback model tried on timeout/429/5xx before the first token, and a fast model for rewriting and summaries. Embeddings go through `EmbeddingProvider` (Gemini, 768 dimensions). Another vendor means another adapter, nothing else.
+- **Models:** through the `LlmProvider` interface: Groq (gpt-oss) answers, with the Gemini chat and fallback models tried on timeout/429/413/5xx before the first token, and a fast Gemini model for rewriting and summaries. Embeddings go through `EmbeddingProvider` (Gemini, 768 dimensions). Another vendor means another adapter, nothing else.
 - **Streaming:** answers stream over SSE (`start`, `status`, `sources`, `delta`, `done` | `error`) for fast time-to-first-token; low temperature; capped output tokens; the client can stop an answer.
 - **Post-process:** normalise and map `[n]` to chunk ids, strip invalid citations, apply the ungrounded fallback (no valid citation → "not found"), persist the message with citation ids, send resolved citations (document, version, pages) in the final event. Citations open the cited passages.
 - **Failures:** weak retrieval or no documents → abstain without an LLM call; provider outage → fallback model, then a retryable error with the question not stored; a stopped or broken stream keeps the partial answer marked incomplete and out of memory; output cap reached → answer flagged as cut short; per-user rate limit, daily question quota and one answer at a time per conversation.
@@ -134,7 +134,7 @@ Targets (to be validated in Phase hardening): time-to-first-token p95 ≤ 2.5 s;
 - **Scalability:** stateless API replicas and independent worker replicas; shared state only in Postgres, Redis and R2. See `docs/architecture.md`.
 - **Reliability:** idempotent, retried jobs with a dead-letter queue; atomic version swap and delete; graceful shutdown; `/health` and `/ready`.
 - **Observability:** structured logs with request/job ids; metrics for latency, queue depth, ingestion failures, abstain rate, provider latency and errors; tracing across API → queue → worker.
-- **Quality:** an evaluation set (answerable, table lookups, unanswerable, version-sensitive, adversarial) tracks grounded accuracy, abstain correctness and citation precision; thresholds and chunking are tuned against it, not by feel.
+- **Quality:** parsers and chunking are checked against a generated corpus of edge cases (layouts, tables, encodings, scanned and encrypted files, injection, versions). An automated evaluation set (grounded accuracy, abstain correctness, citation precision) is a later step; until then thresholds are set by hand.
 
 ## 9. Success metrics
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the API and the worker in one container, for hosts where a separate background worker
-# is not available (e.g. a single free web service). Usage, after `yarn workspace @rag/backend
+# is not available (e.g. a single web service). Usage, after `yarn workspace @rag/backend
 # build`: `bash scripts/start-backend.sh`. Configuration comes from the environment.
 #
 # 1. Applies pending migrations (idempotent), so a deploy never starts on an old schema.

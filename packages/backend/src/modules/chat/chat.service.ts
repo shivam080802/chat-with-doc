@@ -10,7 +10,7 @@ import type { ContextBlock } from '../retrieval/context.js';
 import type { RetrievalResult, RetrievalService } from '../retrieval/retrieval.service.js';
 import { processAnswer } from './citations.js';
 import { Conversation } from './conversation.entity.js';
-import { isSummaryRequest, refersToOneDocument } from './intent.js';
+import { isWholeDocumentRequest, refersToOneDocument } from './intent.js';
 import { sendPaced } from './pacing.js';
 import {
   cleanRewrite,
@@ -670,7 +670,7 @@ export function createChatService(deps: ChatDeps) {
           focus !== null &&
           focus.length > 0 &&
           focus.length <= MAX_READING_ORDER_DOCUMENTS &&
-          isSummaryRequest(question);
+          isWholeDocumentRequest(question);
         const retrieval = scopeEmpty
           ? EMPTY_RETRIEVAL
           : wholeDocument
