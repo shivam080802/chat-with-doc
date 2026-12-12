@@ -1,7 +1,14 @@
 'use client';
 
 import { Loader2Icon, PaperclipIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -20,9 +27,18 @@ interface ComposerProps {
   onAttached: (documentId: string) => void;
   /** Why the chat cannot be asked yet (an attached document is not ready), or null. */
   blockedReason: string | null;
+  /** The chat's attached documents, shown above the input. */
+  attachments?: ReactNode;
 }
 
-export function Composer({ onSend, onStop, busy, onAttached, blockedReason }: ComposerProps) {
+export function Composer({
+  onSend,
+  onStop,
+  busy,
+  onAttached,
+  blockedReason,
+  attachments,
+}: ComposerProps) {
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   // Chips show uploads in flight; once a file is uploaded it moves to the chat's header.
@@ -70,6 +86,7 @@ export function Composer({ onSend, onStop, busy, onAttached, blockedReason }: Co
 
   return (
     <form onSubmit={submit} className="space-y-2 border-t p-3">
+      {attachments}
       {uploads.items.length ? (
         <ul className="flex flex-wrap gap-2" aria-label="Attachments">
           {uploads.items.map((item) => {

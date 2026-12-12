@@ -156,17 +156,10 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
       aria-label="Conversation"
       className="flex h-[calc(100dvh-10rem)] min-h-[28rem] flex-1 flex-col rounded-xl border"
     >
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5">
+      <header className="flex items-center gap-3 border-b px-4 py-2.5">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
           {loading ? <Skeleton className="h-4 w-40" /> : (conversation.data?.title ?? 'New chat')}
         </h1>
-        <AttachedDocuments
-          scope={scope}
-          documents={documents.data ?? []}
-          onRemove={removeAttachment}
-          onClear={() => changeScope(null)}
-          disabled={scopeBusy || stream.busy}
-        />
       </header>
       {loading ? (
         <div className="flex-1 space-y-4 p-4">
@@ -188,6 +181,15 @@ export function ChatPanel({ conversationId }: { conversationId?: string }) {
         busy={stream.busy}
         onAttached={attach}
         blockedReason={blocked}
+        attachments={
+          <AttachedDocuments
+            scope={scope}
+            documents={documents.data ?? []}
+            onRemove={removeAttachment}
+            onClear={() => changeScope(null)}
+            disabled={scopeBusy || stream.busy}
+          />
+        }
       />
       {activeId ? (
         <SourceSheet

@@ -7,8 +7,8 @@ import { attachmentState } from '@/features/chat/attachments';
 import type { DocumentSummary } from '@/lib/types';
 
 /**
- * What the chat searches: nothing is shown for "all documents"; attached documents appear as
- * chips that can be removed (removing the last one searches all documents again).
+ * The chat's attached documents, shown in the composer: the chat searches only these (none
+ * attached: all documents). Removing the last one searches all documents again.
  */
 export function AttachedDocuments({
   scope,
@@ -38,9 +38,8 @@ export function AttachedDocuments({
   }
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">Searching</span>
-      <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label="Attached documents">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <ul className="flex min-w-0 flex-wrap gap-2" aria-label="Attached documents">
         {scope.map((id) => {
           const doc = documents.find((d) => d.id === id);
           const title = doc?.title ?? 'Document';
@@ -48,7 +47,7 @@ export function AttachedDocuments({
           return (
             <li
               key={id}
-              className="flex max-w-56 items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-2 text-xs"
+              className="flex max-w-xs items-center gap-1.5 rounded-md border py-0.5 pr-0.5 pl-2 text-xs"
             >
               <FileTextIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate" title={title}>
