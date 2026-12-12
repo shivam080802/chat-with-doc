@@ -3,8 +3,10 @@
 import { AlertTriangleIcon, ArrowLeftIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { ChunkCard } from '@/components/documents/chunk-card';
 import { DeleteDocumentButton } from '@/components/documents/delete-document-button';
+import { DocumentPreview } from '@/components/documents/document-preview';
 import { versionFacts } from '@/components/documents/format';
 import { OpenOriginalButton } from '@/components/documents/open-original-button';
 import { StatusBadge } from '@/components/documents/status-badge';
@@ -16,9 +18,16 @@ import { isProcessing } from '@/features/documents/constants';
 import { useDocument, useDocumentChunks } from '@/features/documents/hooks';
 import { ApiError } from '@/lib/api';
 
-/** Document metadata and its extracted content: exactly what search will see. */
+const VIEWS = [
+  { key: 'preview', label: 'Preview' },
+  { key: 'extracted', label: 'Extracted content' },
+] as const;
+type View = (typeof VIEWS)[number]['key'];
+
+/** Document metadata, the document itself, and its extracted content (what search sees). */
 export function DocumentDetailView({ id }: { id: string }) {
   const router = useRouter();
+  const [view, setView] = useState<View>('preview');
   const document = useDocument(id);
   const versionId = document.data?.currentVersion?.id ?? null;
   const chunks = useDocumentChunks(id, versionId);
@@ -53,6 +62,9 @@ export function DocumentDetailView({ id }: { id: string }) {
   const current = doc.currentVersion;
   // A newer version may be processing (or have failed) while an older one still answers.
   const pendingNewer = current && latest.id !== current.id ? latest : null;
+  // The file is stored from the moment it is uploaded, so even a version still processing
+  // can be previewed; answers keep using the current one.
+  const shown = current ?? latest;
   const items = chunks.data?.pages.flatMap((page) => page.items) ?? [];
   const total = chunks.data?.pages[0]?.total ?? 0;
 
@@ -113,49 +125,82 @@ export function DocumentDetailView({ id }: { id: string }) {
 
       <VersionHistory documentId={doc.id} versions={doc.versions} />
 
-      <section aria-labelledby="extracted" className="space-y-3">
-        <div>
-          <h2 id="extracted" className="text-lg font-semibold">
-            Extracted content
-          </h2>
+      <div role="tablist" aria-label="Document view" className="flex gap-1 border-b pb-2">
+        {VIEWS.map((v) => (
+          <Button
+            key={v.key}
+            role="tab"
+            id={`view-tab-${v.key}`}
+            aria-selected={view === v.key}
+            aria-controls={`view-panel-${v.key}`}
+            variant={view === v.key ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => setView(v.key)}
+          >
+            {v.label}
+          </Button>
+        ))}
+      </div>
+
+      {view === 'preview' ? (
+        <section
+          role="tabpanel"
+          id="view-panel-preview"
+          aria-labelledby="view-tab-preview"
+          className="space-y-3"
+        >
+          <p className="text-sm text-muted-foreground">
+            Version {shown.versionNo} · {shown.filename}
+          </p>
+          <DocumentPreview documentId={doc.id} versionId={shown.id} title={doc.title} />
+        </section>
+      ) : (
+        <section
+          role="tabpanel"
+          id="view-panel-extracted"
+          aria-labelledby="view-tab-extracted"
+          className="space-y-3"
+        >
           <p className="text-sm text-muted-foreground">
             How the current version was read and split for search
             {total ? ` (${total} chunks)` : ''}.
           </p>
-        </div>
-        {!versionId ? (
-          <p className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
-            {isProcessing(latest.status)
-              ? 'The document is still being processed…'
-              : 'No content is available for this document.'}
-          </p>
-        ) : chunks.isPending ? (
-          <Skeleton className="h-32 w-full" />
-        ) : chunks.isError ? (
-          <div className="flex items-center gap-3 rounded-lg border p-4 text-sm" role="alert">
-            Could not load the content.
-            <Button variant="outline" size="sm" onClick={() => void chunks.refetch()}>
-              Try again
-            </Button>
-          </div>
-        ) : (
-          <>
-            {items.map((chunk) => (
-              <ChunkCard key={chunk.id} chunk={chunk} />
-            ))}
-            {chunks.hasNextPage ? (
-              <Button
-                variant="outline"
-                onClick={() => void chunks.fetchNextPage()}
-                disabled={chunks.isFetchingNextPage}
-                className="w-full"
-              >
-                {chunks.isFetchingNextPage ? 'Loading…' : `Show more (${items.length} of ${total})`}
+          {!versionId ? (
+            <p className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
+              {isProcessing(latest.status)
+                ? 'The document is still being processed…'
+                : 'No content is available for this document.'}
+            </p>
+          ) : chunks.isPending ? (
+            <Skeleton className="h-32 w-full" />
+          ) : chunks.isError ? (
+            <div className="flex items-center gap-3 rounded-lg border p-4 text-sm" role="alert">
+              Could not load the content.
+              <Button variant="outline" size="sm" onClick={() => void chunks.refetch()}>
+                Try again
               </Button>
-            ) : null}
-          </>
-        )}
-      </section>
+            </div>
+          ) : (
+            <>
+              {items.map((chunk) => (
+                <ChunkCard key={chunk.id} chunk={chunk} />
+              ))}
+              {chunks.hasNextPage ? (
+                <Button
+                  variant="outline"
+                  onClick={() => void chunks.fetchNextPage()}
+                  disabled={chunks.isFetchingNextPage}
+                  className="w-full"
+                >
+                  {chunks.isFetchingNextPage
+                    ? 'Loading…'
+                    : `Show more (${items.length} of ${total})`}
+                </Button>
+              ) : null}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }

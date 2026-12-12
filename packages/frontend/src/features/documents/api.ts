@@ -1,8 +1,10 @@
 import { api } from '@/lib/api';
-import type { ChunkPage, DocumentDetail, DocumentSummary } from '@/lib/types';
+import type { ChunkPage, DocumentDetail, DocumentPreview, DocumentSummary } from '@/lib/types';
 
-/** Uploads can be large: no request timeout (the default is 30 s). */
+/** Uploads and file downloads can be large: no request timeout (the default is 30 s). */
 const UPLOAD_TIMEOUT_MS = 0;
+/** A reading view parses the file on request; the server gives up after 60 s. */
+const PREVIEW_TIMEOUT_MS = 75_000;
 
 export const documentsApi = {
   list: () => api.get<DocumentSummary[]>('/documents').then((res) => res.data),
@@ -21,6 +23,26 @@ export const documentsApi = {
         params: versionId ? { versionId } : undefined,
       })
       .then((res) => res.data.url),
+
+  /** How to show a version in the app: the file itself (PDF) or a reading view. */
+  preview: (id: string, versionId?: string) =>
+    api
+      .get<DocumentPreview>(`/documents/${id}/preview`, {
+        params: versionId ? { versionId } : undefined,
+        timeout: PREVIEW_TIMEOUT_MS,
+      })
+      .then((res) => res.data),
+
+  /** The original file's bytes, through the API (no third-party origin in the viewer). */
+  content: (id: string, versionId?: string, signal?: AbortSignal) =>
+    api
+      .get<Blob>(`/documents/${id}/content`, {
+        params: versionId ? { versionId } : undefined,
+        responseType: 'blob',
+        timeout: UPLOAD_TIMEOUT_MS,
+        signal,
+      })
+      .then((res) => res.data),
 
   /** Permanent: versions, extracted content and files. */
   remove: (id: string) => api.delete(`/documents/${id}`).then(() => undefined),

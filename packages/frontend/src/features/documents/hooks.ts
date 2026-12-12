@@ -45,6 +45,29 @@ export function useDocumentChunks(id: string, versionId: string | null) {
   });
 }
 
+/** How a version is shown in the app. Parsed on request, so cached for the session. */
+export function useDocumentPreview(id: string, versionId: string | null) {
+  return useQuery({
+    queryKey: [...documentKey(id), 'preview', versionId],
+    queryFn: () => documentsApi.preview(id, versionId ?? undefined),
+    enabled: versionId !== null,
+    staleTime: Infinity,
+    retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+  });
+}
+
+/** The original file as a blob, for the browser's own viewer. Not kept after the view closes. */
+export function useDocumentFile(id: string, versionId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: [...documentKey(id), 'content', versionId],
+    queryFn: ({ signal }) => documentsApi.content(id, versionId ?? undefined, signal),
+    enabled: enabled && versionId !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+  });
+}
+
 export interface UploadItem {
   key: string;
   name: string;

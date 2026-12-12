@@ -77,6 +77,32 @@ export interface ChunkPage {
   items: Chunk[];
 }
 
+/** One block of a document's reading view. Plain text only: rendered as text, never HTML. */
+export type PreviewBlock =
+  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'paragraph'; text: string }
+  | { kind: 'list'; ordered: boolean; items: string[] }
+  | { kind: 'table'; caption?: string; header: string[][]; rows: string[][] }
+  | { kind: 'code'; text: string };
+
+/** A sheet of a workbook, or the whole document (`name` null). */
+export interface PreviewSection {
+  name: string | null;
+  blocks: PreviewBlock[];
+}
+
+export interface DocumentPreview {
+  versionId: string;
+  versionNo: number;
+  filename: string;
+  format: DocumentFormat;
+  /** `file`: the original in the browser's own viewer (PDF). `blocks`: a reading view. */
+  mode: 'file' | 'blocks';
+  sections: PreviewSection[];
+  /** The reading view was cut at the size limit; the original file has the rest. */
+  truncated: boolean;
+}
+
 export interface Conversation {
   id: string;
   title: string;

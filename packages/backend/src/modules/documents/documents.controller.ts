@@ -1,3 +1,4 @@
+import { pipeline } from 'node:stream/promises';
 import type { Request as ExpressRequest } from 'express';
 import {
   Controller,
@@ -6,6 +7,7 @@ import {
   Get,
   Path,
   Post,
+  Produces,
   Query,
   Request,
   Response,
@@ -25,6 +27,7 @@ import {
   type DocumentDto,
   type DocumentsService,
 } from './documents.service.js';
+import type { DocumentPreviewDto } from './preview.js';
 import type { StoredUpload } from './upload-storage.js';
 
 export interface FileUrlResponse {
@@ -175,5 +178,58 @@ export class DocumentsController extends Controller {
     const url = await this.documents.fileUrl(getAuth(request).userId, documentId, versionId);
     this.setHeader('Cache-Control', 'no-store');
     return { url, expiresInSeconds: SIGNED_URL_SECONDS };
+  }
+
+  /**
+   * What the in-app preview shows for a version (the current one unless `versionId` is
+   * given). PDFs come back as `mode: file`: load `GET /documents/{documentId}/content` and let
+   * the browser render it. Other formats come back as a reading view (`mode: blocks`) built
+   * by the same parser as the search index: headings, paragraphs, lists, tables, one section
+   * per sheet. Plain text only, never HTML.
+   */
+  @Get('{documentId}/preview')
+  @Response<ErrorResponse>(404, 'Not found (or not yours)')
+  @Response<ErrorResponse>(422, 'The file cannot be read for a preview (PREVIEW_UNAVAILABLE)')
+  @Response<ErrorResponse>(503, 'Too many previews are being prepared (PREVIEW_BUSY)')
+  public async preview(
+    @Request() request: ExpressRequest,
+    @Path() documentId: string,
+    @Query() versionId?: string,
+  ): Promise<DocumentPreviewDto> {
+    const preview = await this.documents.preview(getAuth(request).userId, documentId, versionId);
+    this.setHeader('Cache-Control', 'private, max-age=300');
+    return preview;
+  }
+
+  /**
+   * The original file's bytes (the current version unless `versionId` is given), streamed
+   * through the API for the in-app viewer. Shown inline, never cached by shared caches.
+   */
+  @Get('{documentId}/content')
+  @Produces('application/octet-stream')
+  @SuccessResponse(200, 'The file')
+  @Response<ErrorResponse>(404, 'Not found (or not yours)')
+  public async content(
+    @Request() request: ExpressRequest,
+    @Path() documentId: string,
+    @Query() versionId?: string,
+  ): Promise<void> {
+    const file = await this.documents.content(getAuth(request).userId, documentId, versionId);
+    const res = request.res!;
+    res.status(200);
+    res.setHeader('Content-Type', file.mime);
+    res.setHeader('Content-Length', String(file.size));
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      await pipeline(file.stream, res);
+    } catch {
+      // The viewer was closed mid-download, or storage failed after the headers went out:
+      // nothing can be sent any more, so the connection is just closed.
+      res.destroy();
+    }
   }
 }

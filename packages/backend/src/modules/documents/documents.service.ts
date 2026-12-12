@@ -12,6 +12,11 @@ import {
   type IngestionWarning,
   type VersionStatus,
 } from './document-version.entity.js';
+import type { Readable } from 'node:stream';
+import { readAll } from '../ingestion/ingest.service.js';
+import { parseInSandbox } from '../ingestion/parse-sandbox.js';
+import { ParseError } from '../ingestion/parsed-document.js';
+import { buildPreview, FILE_PREVIEW_FORMATS, type DocumentPreviewDto } from './preview.js';
 import type { StoredUpload } from './upload-storage.js';
 
 export interface DocumentVersionDto {
@@ -78,6 +83,12 @@ export interface DocumentsServiceDeps {
 const PROCESSING: VersionStatus[] = ['uploaded', 'parsing', 'embedding'];
 const UPLOADS_PER_HOUR = 60;
 export const SIGNED_URL_SECONDS = 300;
+/**
+ * Reading views parse the file in the API process's sandbox thread: smaller caps than
+ * ingestion (whose worker has its own memory budget), and at most two at a time per process.
+ */
+const PREVIEW = { memoryMb: 192, timeoutMs: 60_000, maxCells: 100_000, concurrent: 2 };
+let previewsRunning = 0;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const toVersionDto = (v: DocumentVersion): DocumentVersionDto => ({
@@ -453,18 +464,90 @@ export function createDocumentsService(deps: DocumentsServiceDeps) {
      * else the newest.
      */
     async fileUrl(userId: string, documentId: string, versionId?: string): Promise<string> {
-      const doc = await ownDocument(userId, documentId);
-      const vs = await versionsOf(userId, [doc.id]);
-      const version = versionId
-        ? vs.find((v) => v.id === versionId)
-        : (vs.find((v) => v.id === doc.currentVersionId) ?? vs[0]);
-      if (!version) throw new NotFoundError('Document not found');
+      const version = await pickVersion(userId, documentId, versionId);
       return deps.storage().signedUrl(version.storageKey, {
         expiresInSeconds: SIGNED_URL_SECONDS,
         filename: version.filename,
       });
     },
+
+    /**
+     * What the in-app preview shows: for a PDF, a pointer to the original bytes (the browser
+     * renders it); for other formats, a reading view from the same parser as the index.
+     */
+    async preview(
+      userId: string,
+      documentId: string,
+      versionId?: string,
+    ): Promise<DocumentPreviewDto> {
+      const version = await pickVersion(userId, documentId, versionId);
+      const base = {
+        versionId: version.id,
+        versionNo: version.versionNo,
+        filename: version.filename,
+        format: version.format,
+      };
+      if (FILE_PREVIEW_FORMATS.has(version.format)) {
+        return { ...base, mode: 'file', sections: [], truncated: false };
+      }
+      if (previewsRunning >= PREVIEW.concurrent) {
+        throw new AppError('PREVIEW_BUSY', 503, 'Previews are busy. Try again in a moment.');
+      }
+      previewsRunning += 1;
+      try {
+        const bytes = await readAll(
+          await deps.storage().getStream(version.storageKey),
+          env.MAX_UPLOAD_MB * 1024 * 1024,
+        );
+        const parsed = await parseInSandbox({
+          format: version.format,
+          bytes,
+          filename: version.filename,
+          limits: { maxPages: env.MAX_PAGES, maxCells: PREVIEW.maxCells },
+          memoryMb: Math.min(env.PARSE_MEMORY_MB, PREVIEW.memoryMb),
+          timeoutMs: PREVIEW.timeoutMs,
+        });
+        return { ...base, mode: 'blocks', ...buildPreview(parsed) };
+      } catch (err) {
+        if (err instanceof ParseError) {
+          throw new AppError('PREVIEW_UNAVAILABLE', 422, `No preview: ${err.message}`);
+        }
+        throw err;
+      } finally {
+        previewsRunning -= 1;
+      }
+    },
+
+    /** The original bytes of a version, streamed, for the in-app viewer. */
+    async content(
+      userId: string,
+      documentId: string,
+      versionId?: string,
+    ): Promise<{ stream: Readable; mime: string; filename: string; size: number }> {
+      const version = await pickVersion(userId, documentId, versionId);
+      return {
+        stream: await deps.storage().getStream(version.storageKey),
+        mime: version.mime,
+        filename: version.filename,
+        size: Number(version.sizeBytes),
+      };
+    },
   };
+
+  /** The given version, else the current one, else the newest; 404 if not the user's. */
+  async function pickVersion(
+    userId: string,
+    documentId: string,
+    versionId?: string,
+  ): Promise<DocumentVersion> {
+    const doc = await ownDocument(userId, documentId);
+    const vs = await versionsOf(userId, [doc.id]);
+    const version = versionId
+      ? vs.find((v) => v.id === versionId)
+      : (vs.find((v) => v.id === doc.currentVersionId) ?? vs[0]);
+    if (!version) throw new NotFoundError('Document not found');
+    return version;
+  }
 }
 
 export type DocumentsService = ReturnType<typeof createDocumentsService>;

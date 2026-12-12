@@ -46,6 +46,7 @@ A multi-user web app where people sign up, upload their own documents, and ask q
 ### Documents
 
 - Upload PDF, DOCX, XLSX, CSV, Markdown and TXT. Size, type (magic bytes must match the extension), page-count and per-user quotas are enforced server-side. Legacy `.doc` / `.xls` are rejected with a clear message.
+- Each document can be read in the app without downloading it: PDFs in the browser's own viewer, other formats as a reading view (headings, lists, tables, one tab per sheet) rendered as text.
 - Each document has an "extracted content" view showing exactly how it was read and split for search.
 - Documents page: upload, list all documents with status (`processing` / `ready` / `failed`), current version, version history, delete.
 - Re-uploading a document with the same name/target creates a new version. Only the new version becomes searchable, and only once it is fully processed. If processing fails, the previous version stays current. Older versions stay listed (and downloadable) but are never searched.

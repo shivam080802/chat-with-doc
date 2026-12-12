@@ -36,7 +36,8 @@ export interface IngestionService {
   markFailed(versionId: string, code: string, message: string): Promise<boolean>;
 }
 
-async function readAll(stream: Readable, limitBytes: number): Promise<Uint8Array> {
+/** Reads a stored file into memory, failing past `limitBytes`. */
+export async function readAll(stream: Readable, limitBytes: number): Promise<Uint8Array> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of stream) {
